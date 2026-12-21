@@ -1,26 +1,32 @@
 # -*- coding: utf-8 -*-
 """自动更新：查询 GitHub Releases 最新版本，下载安装包并一键更新。
-仅访问 GitHub 官方公开接口，不收集任何信息；无网络时静默跳过。"""
+GitHub 不可达时使用备用镜像。不上传用户的项目和设置。"""
 from __future__ import annotations
 
+import hashlib
+from http.client import HTTPException
 import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import threading
 import urllib.request
+import webbrowser
 
-from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QLabel, QProgressBar,
-                               QPushButton)
+from qt_compat import QT5
+from qt_compat.QtCore import QObject, Qt, Signal
+from qt_compat.QtGui import QGuiApplication
+from qt_compat.QtWidgets import (QCheckBox, QFrame, QHBoxLayout, QLabel, QProgressBar,
+                               QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from i18n import tr, current_lang
+from release import NOTES_140, REPO, asset_url, package_name, release_tag
 from widgets import FramelessDialog
 
-REPO = "HeartAE866/ZhaxxxxxxQAQ"
 API_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
+TAG_URL = f"https://api.github.com/repos/{REPO}/releases/tags/"
 # 国内镜像：jsDelivr 托管仓库内的 update.json（国内可访问），安装包经 ghfast 加速代理
 MIRROR_JSON = "https://fastly.jsdelivr.net/gh/HeartAE866/ZhaxxxxxxQAQ@main/update.json"
 USER_AGENT = "ZhaxxxxxxQAQ-Updater/1.0"
@@ -28,6 +34,7 @@ TIMEOUT = 8
 
 # 各版本更新日志（zh / en），新版本发布时在此追加条目；弹窗展示最近三个版本
 CHANGELOGS = {
+    "1.4.0": {lang: "\n".join("· " + row for row in rows) for lang, rows in NOTES_140.items()},
     "1.3.0": {
         "zh": "🎉 主题系统大升级与稳定性优化：\n"
               "· 🎨 三合一主题：一个主题同时保存桌面+设置栏+紧凑模式全部设置，切换主题三者同步生效\n"
@@ -100,14 +107,18 @@ CHANGELOGS = {
 def changelog_versions(current: str) -> list:
     """返回应展示的版本列表（含当前版本在内，最多 3 个，新→旧）。"""
     cur = version_tuple(current)
-    vers = [v for v in CHANGELOGS if version_tuple(v) <= cur]
+    vers = [v for v in CHANGELOGS if "-" not in v and version_tuple(v) <= cur]
     vers.sort(key=version_tuple, reverse=True)
     return vers[:3]
 
 
 def version_tuple(v) -> tuple:
-    m = re.search(r"(\d+)\.(\d+)\.(\d+)", v or "")
-    return tuple(int(x) for x in m.groups()) if m else (0, 0, 0)
+    """同一版本按 beta1、beta2、rc1、正式版的顺序比较。"""
+    m = re.search(r"(\d+)\.(\d+)\.(\d+)(?:-?(beta|rc)(\d*))?", (v or "").lower())
+    if not m:
+        return (0, 0, 0, 0, 0)
+    stage = {"beta": 0, "rc": 1, None: 2}[m[4]]
+    return (int(m[1]), int(m[2]), int(m[3]), stage, int(m[5] or 0))
 
 
 def _fetch_json(url: str, timeout: int = TIMEOUT):
@@ -116,37 +127,74 @@ def _fetch_json(url: str, timeout: int = TIMEOUT):
         return json.loads(r.read().decode("utf-8"))
 
 
+def _installer(tag, asset, source):
+    """来源必须同时给出对应版本、发行类型和下载文件名。"""
+    name = package_name(tag, QT5)
+    if asset.get("name") != name:
+        return None
+    url = (asset.get("browser_download_url") if source == "github" else
+           asset.get("mirror_url") or asset.get("url")) or ""
+    expected = asset_url(tag, QT5)
+    if url not in (expected, "https://ghfast.top/" + expected):
+        return None
+    digest = asset.get("digest") or asset.get("sha256") or ""
+    if digest.startswith("sha256:"):
+        digest = digest[7:]
+    if digest and not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
+        return None
+    return url, name, digest.lower()
+
+
+def _published(data, tag):
+    return (not data.get("prerelease") and not data.get("draft")
+            and data.get("tag_name") == tag)
+
+
+def _github_latest():
+    data = _fetch_json(API_URL)
+    tag = data.get("tag_name", "")
+    if not _published(data, release_tag(tag, False)):
+        return None
+    # 两个通道使用同一正式版本号。Win7 从对应标签读取独立的安装包和摘要。
+    if QT5:
+        channel = release_tag(tag, True)
+        data = _fetch_json(TAG_URL + channel)
+        if not _published(data, channel):
+            return None
+    for asset in data.get("assets") or []:
+        match = _installer(tag, asset, "github")
+        if match:
+            return (tag, *match[:2], (data.get("body") or "").strip()[:300], match[2], "github")
+    return None
+
+
+def _mirror_latest():
+    data = _fetch_json(MIRROR_JSON)
+    tag = data.get("tag", "")
+    if data.get("prerelease") or data.get("draft") or tag != release_tag(tag, False):
+        return None
+    # v1.3.0 仅读取顶层字段，顶层始终保留标准版。兼容版只查 win7。
+    section = (data.get("win7") or {}) if QT5 else data
+    match = _installer(tag, section, "mirror")
+    if match:
+        return (tag, *match[:2], (data.get("body") or "").strip()[:300], match[2], "mirror")
+    return None
+
+
 def check_latest():
-    """返回 (tag, 安装包下载地址, 安装包名, 更新说明, 来源) 或 None。
-    来源: "github"=GitHub 官方接口 / "mirror"=国内镜像（GitHub 不可达时自动切换）。"""
-    try:
-        data = _fetch_json(API_URL)
-        tag = data.get("tag_name") or ""
-        body = (data.get("body") or "").strip()
-        for a in data.get("assets") or []:
-            name = a.get("name") or ""
-            url = a.get("browser_download_url") or ""
-            if name.lower().endswith(".exe") and url:
-                return tag, url, name, body[:300], "github"
-        return None
-    except Exception:
-        pass
-    # 国内镜像：GitHub 不可达时读取 jsDelivr 上的 update.json
-    try:
-        data = _fetch_json(MIRROR_JSON)
-        tag = data.get("tag") or ""
-        name = data.get("name") or ""
-        url = data.get("mirror_url") or data.get("url") or ""
-        body = (data.get("body") or "").strip()
-        if tag and url and name:
-            return tag, url, name, body[:300], "mirror"
-        return None
-    except Exception:
-        return None
+    """从正式渠道返回 (版本、地址、文件名、说明、SHA256、来源)，无匹配包时不跨版。"""
+    for lookup in (_github_latest, _mirror_latest):
+        try:
+            result = lookup()
+            if result:
+                return result
+        except (OSError, HTTPException, ValueError, TypeError, AttributeError):
+            continue
+    return None
 
 
 class UpdateCheck(QObject):
-    """后台线程查询最新版本，result 信号回传 (tag,url,name,body) 或 None。"""
+    """后台线程查询最新版本。"""
     result = Signal(object)
 
     def run(self):
@@ -162,39 +210,69 @@ class UpdateDownload(QObject):
     done = Signal(str)       # 本地文件路径
     error = Signal(str)
 
-    def __init__(self, url: str, dest: str):
+    def __init__(self, url: str, dest: str, digest=""):
         super().__init__()
         self.url, self.dest = url, dest
+        self.digest = digest
+        self.cancelled = threading.Event()
 
     def run(self):
         threading.Thread(target=self._work, daemon=True).start()
 
     def _work(self):
+        partial = self.dest + ".part"
         try:
             req = urllib.request.Request(self.url,
                                          headers={"User-Agent": USER_AGENT})
+            digest = hashlib.sha256()
             with urllib.request.urlopen(req, timeout=60) as r:
                 total = int(r.headers.get("Content-Length") or 0)
-                with open(self.dest, "wb") as f:
+                with open(partial, "xb") as f:
                     done = 0
                     while True:
+                        if self.cancelled.is_set():
+                            return
                         chunk = r.read(65536)
                         if not chunk:
                             break
+                        if not done and not chunk.startswith(b"MZ"):
+                            raise ValueError(tr("更新包校验失败，请重试。"))
+                        digest.update(chunk)
                         f.write(chunk)
                         done += len(chunk)
                         if total:
                             self.progress.emit(int(done * 100 / total))
+            if self.cancelled.is_set():
+                return
+            if (not done or (not total and not self.digest) or (total and total != done)
+                    or (self.digest and digest.hexdigest() != self.digest)):
+                raise ValueError(tr("更新包校验失败，请重试。"))
+            os.replace(partial, self.dest)
             self.done.emit(self.dest)
         except Exception as e:
             self.error.emit(str(e))
+        finally:
+            try:
+                os.remove(partial)
+            except OSError:
+                pass
+            if self.cancelled.is_set() or not os.path.exists(self.dest):
+                self.cleanup()
+
+    def cleanup(self):
+        try:
+            if os.path.isfile(self.dest):
+                os.remove(self.dest)
+            os.rmdir(os.path.dirname(self.dest))
+        except OSError:
+            pass
 
 
 def center_on_screen(win):
-    """居中于主屏幕（而不是居中于父窗口，父窗口可能贴在桌面层）。"""
-    scr = QGuiApplication.screenAt(win.mapToGlobal(win.rect().center())) \
-        or QGuiApplication.primaryScreen()
+    """以挂件所在的屏幕为准，避免把对话框放到任务栏下方。"""
+    scr = win.parentWidget().screen() if win.parentWidget() else QGuiApplication.primaryScreen()
     g = scr.availableGeometry()
+    win.setMaximumSize(g.width() - 24, g.height() - 24)
     win.adjustSize()
     win.move(g.center().x() - win.width() // 2,
               g.center().y() - win.height() // 2)
@@ -209,14 +287,24 @@ class ChangelogDialog(FramelessDialog):
         self.setModal(False)                     # 不阻塞主窗口
         self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
         lang = "en" if current_lang() == "en" else "zh"
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.viewport().setAutoFillBackground(False)
+        content = QWidget()
+        notes = QVBoxLayout(content)
+        notes.setContentsMargins(0, 0, 8, 0)
         for v in changelog_versions(version):
             vtitle = QLabel(f"v{v}")
             vtitle.setStyleSheet("font-size:12pt;font-weight:bold;margin-top:6px;")
-            self.body.addWidget(vtitle)
+            notes.addWidget(vtitle)
             text = (CHANGELOGS.get(v) or {}).get(lang) or ""
             lbl = QLabel(text, wordWrap=True)
             lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            self.body.addWidget(lbl)
+            notes.addWidget(lbl)
+        notes.addStretch()
+        self.scroll.setWidget(content)
+        self.body.addWidget(self.scroll, 1)
 
         self.no_more = QCheckBox(tr("以后不再显示更新日志"))
         self.no_more.setChecked(True)      # 默认勾选：以后不再打扰
@@ -238,16 +326,21 @@ class UpdateDialog(FramelessDialog):
     install_requested = Signal()          # 安装器已启动，主程序应退出
 
     def __init__(self, parent, t: dict, tag: str, url: str, name: str,
-                 body: str = ""):
+                 body: str = "", digest: str = ""):
         super().__init__(parent, t, tr("发现新版本"), width=460)
         self.setModal(False)                     # 不阻塞主窗口
         self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
-        self.url, self.name = url, name
-        info = QLabel(tr("发现新版本 {v}，是否立即更新？").replace("{v}", tag))
+        self.url, self.name, self.digest = url, name, digest
+        self.dl = None
+        self.rejected.connect(self._cancel_download)
+        edition = tr("Win7 兼容版") if QT5 else tr("标准版")
+        info = QLabel(tr("发现新版本 {v}，是否立即更新？").replace("{v}", f"{tag} · {edition}"))
+        info.setWordWrap(True)
         info.setStyleSheet("font-size:12pt;font-weight:bold;")
         self.body.addWidget(info)
         if body:
             b = QLabel(body, wordWrap=True)
+            b.setTextFormat(Qt.PlainText)
             b.setStyleSheet("color:#8a8aa0;font-size:9pt;")
             self.body.addWidget(b)
         self.progress = QProgressBar()
@@ -263,9 +356,17 @@ class UpdateDialog(FramelessDialog):
         btn_later.clicked.connect(self.reject)
         btn_ignore = QPushButton(tr("忽略此版本"))
         btn_ignore.clicked.connect(self._ignore)
-        btn_now = QPushButton(tr("立即更新"), objectName="AccentButton")
+        portable = getattr(sys, "frozen", False) and not os.path.isfile(
+            os.path.join(os.path.dirname(sys.executable), "installed.txt"))
+        label = tr("下载便携版") if portable else tr("立即更新")
+        self.btn_now = btn_now = QPushButton(label, objectName="AccentButton")
         btn_now.setDefault(True)
-        btn_now.clicked.connect(self._download)
+        if portable:
+            self.status.setText(tr("备份数据并退出应用后，将同版本类型的 ZIP 完整解压到原目录。"))
+            archive = asset_url(tag, QT5, portable=True)
+            btn_now.clicked.connect(lambda: webbrowser.open(archive))
+        else:
+            btn_now.clicked.connect(self._download)
         row.addWidget(btn_later)
         row.addWidget(btn_ignore)
         row.addWidget(btn_now)
@@ -277,26 +378,49 @@ class UpdateDialog(FramelessDialog):
         self.reject()
 
     def _download(self):
+        if self.dl is not None:
+            return
+        self.btn_now.setEnabled(False)
         self.progress.setVisible(True)
         self.progress.setValue(0)
         self.status.setText(tr("正在下载更新…"))
-        dest = os.path.join(tempfile.gettempdir(), self.name)
-        self.dl = UpdateDownload(self.url, dest)
+        try:
+            dest = os.path.join(tempfile.mkdtemp(prefix="ZhaxxxxxxQAQ-"), self.name)
+        except OSError as e:
+            self._failed(str(e))
+            return
+        self.dl = UpdateDownload(self.url, dest, self.digest)
         self.dl.progress.connect(self.progress.setValue)
-        self.dl.error.connect(
-            lambda e: self.status.setText(
-                tr("下载失败：{e}").replace("{e}", e)))
+        self.dl.error.connect(self._failed)
         self.dl.done.connect(self._install)
         self.dl.run()
 
+    def _cancel_download(self):
+        if self.dl is not None:
+            self.dl.cancelled.set()
+
+    def _failed(self, message):
+        self.dl = None
+        self.btn_now.setEnabled(True)
+        self.status.setText(tr("下载失败：{e}").replace("{e}", message))
+
     def _install(self, path: str):
+        if self.dl is None:
+            return
+        if self.dl.cancelled.is_set():
+            self.dl.cleanup()
+            return
         self.status.setText(tr("下载完成，正在启动安装…"))
         try:
-            subprocess.Popen([path, "/VERYSILENT", "/SUPPRESSMSGBOXES",
-                              "/NORESTART"])
-        except Exception:
-            pass
-        # 等安装器就绪后主程序再退出，避免文件占用冲突
-        from PySide6.QtCore import QTimer
-        QTimer.singleShot(1500, self.install_requested.emit)
+            args = [path, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
+            if getattr(sys, "frozen", False):
+                args.extend(["/DIR=" + os.path.dirname(sys.executable), "/RESTARTAPP=1"])
+            subprocess.Popen(args)
+        except OSError:
+            self.dl.cleanup()
+            self.dl = None
+            self.btn_now.setEnabled(True)
+            self.status.setText(tr("安装器启动失败，请重试。"))
+            return
         self.accept()
+        self.install_requested.emit()

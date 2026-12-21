@@ -2,7 +2,8 @@
 """主题定义与窗口作用域样式表生成。主窗口与设置窗口各用一套独立主题，互不影响。"""
 from __future__ import annotations
 
-from PySide6.QtGui import QColor
+from qt_compat.QtCore import Qt
+from qt_compat.QtGui import QColor, QFont
 
 DEFAULT_THEME = {
     "name": "深色磨砂",
@@ -54,23 +55,44 @@ def mix(c1: str, c2: str, ratio: float) -> str:
     return QColor(r, g, bl).name()
 
 
-def build_qss(t: dict) -> str:
+def apply_desktop_style(app, t: dict):
+    """桌面字体通过 Qt 继承更新，避免为每次字号变化重算整棵控件树的 QSS。"""
+    app.setAttribute(Qt.AA_UseStyleSheetPropagationInWidgetStyles)
+    # 面板由 BgFrame 自绘。圆角/透明度不应导致列表内的每个控件重新加载样式。
+    qss = build_qss(t, desktop=True)
+    app.setProperty("toastPanelStyle", panel_style(t))
+    if app.styleSheet() != qss:
+        app.setStyleSheet(qss)
+    family = t.get("font_family") or DEFAULT_THEME["font_family"]
+    size = t.get("font_size") or DEFAULT_THEME["font_size"]
+    font = app.font()
+    if (font.family(), font.pointSize()) != (family, size):
+        app.setFont(QFont(family, size))
+
+
+def panel_style(t: dict) -> str:
+    return (f"background-color:{rgba(t['bg'], t.get('bg_alpha', 208))};"
+            f"border:1px solid {rgba(t['text'], 30)};"
+            f"border-radius:{t.get('radius', 12)}px;")
+
+
+def build_qss(t: dict, *, desktop=False) -> str:
     """全局样式表：菜单、对话框、输入框、按钮、滚动条、提示等全部统一。"""
-    bg = rgba(t["bg"], t.get("bg_alpha", 208))
     bg_solid = t["bg"]
     text = t["text"]
     hover = rgba(t["hover"], 200)
     accent = t["accent"]
-    radius = t.get("radius", 12)
-    r_small = max(4, radius - 6)
+    r_small = 6 if desktop else max(4, t.get("radius", 12) - 6)
     border = rgba(t["text"], 30)
-    font_family = t.get("font_family", "Microsoft YaHei UI")
-    font_size = t.get("font_size", 10)
+    font = ""
+    if not desktop:
+        family = t.get("font_family") or DEFAULT_THEME["font_family"]
+        size = t.get("font_size") or DEFAULT_THEME["font_size"]
+        font = f'font-family: "{family}"; font-size: {size}pt;'
 
     return f"""
 * {{
-    font-family: "{font_family}";
-    font-size: {font_size}pt;
+    {font}
     color: {text};
     outline: none;
 }}
@@ -83,9 +105,7 @@ QToolTip {{
 }}
 /* ---------------- 主容器（无边框圆角半透明） ---------------- */
 #FrostedPanel {{
-    background-color: {bg};
-    border: 1px solid {border};
-    border-radius: {radius}px;
+    border: 1px solid transparent;
 }}
 /* ---------------- 按钮 ---------------- */
 QPushButton {{
@@ -105,15 +125,31 @@ QPushButton:checked {{
 }}
 #ThemeToggle {{ padding: 8px 16px; font-weight: bold; }}
 #ThemeToggle:checked {{ background-color: {rgba(accent, 200)}; }}
-/* 关闭按钮：无外框，仅白色 ✕，悬停加深 */
+#FolderHint {{ color: {rgba(text, 170)}; }}
+#GuideNumber {{
+    border-radius: 12px; font-size: 14px; font-weight: bold;
+    background-color: {accent};
+    color: {"#112335" if QColor(accent).lightness() > 140 else "#ffffff"};
+}}
+#GuideNote {{
+    background-color: {rgba(accent, 24)};
+    border-left: 3px solid {accent}; padding: 10px 12px;
+}}
+/* 关闭按钮随主题变色。 */
 #CloseButton {{
     background-color: transparent;
     border: none;
-    color: #ffffff;
+    color: {text};
     padding: 0;
 }}
-#CloseButton:hover {{ background-color: rgba(0, 0, 0, 130); border-radius: {r_small}px; }}
+#CloseButton:hover {{ background-color: {rgba(text, 35)}; border-radius: {r_small}px; }}
 #CloseButton:pressed {{ background-color: rgba(198, 40, 40, 160); }}
+#ClearSearch {{
+    background-color: transparent; color: {rgba(text, 180)};
+    border: none; border-radius: 10px; padding: 0;
+}}
+#ClearSearch:hover {{ background-color: {rgba(text, 35)}; color: {text}; }}
+#ClearSearch:pressed {{ background-color: {rgba(accent, 100)}; }}
 /* 紧凑模式按钮：背景用强调色，线条用字体色 */
 #CompactButton {{
     background-color: {rgba(accent, 150)};
@@ -205,6 +241,25 @@ QScrollBar::handle:vertical {{
 }}
 QScrollBar::handle:vertical:hover {{ background: {rgba(text, 100)}; }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+QScrollBar#ProjectScrollBar:vertical {{
+    width: 12px; margin: 1px 2px; background: transparent;
+}}
+QScrollBar#ProjectScrollBar::handle:vertical {{
+    background: {rgba(text, 105)}; min-height: 26px; border-radius: 4px;
+}}
+QScrollBar#ProjectScrollBar::handle:vertical:hover {{ background: {rgba(accent, 200)}; }}
+QScrollBar#ProjectScrollBar::handle:vertical:pressed {{ background: {accent}; }}
+QScrollBar#ProjectScrollBar::add-page:vertical,
+QScrollBar#ProjectScrollBar::sub-page:vertical {{ background: transparent; }}
+#GroupHeader:hover {{
+    background-color: {rgba(t['hover'], 130)}; border-radius: 8px;
+}}
+#StickyGroup {{
+    background-color: {mix(bg_solid, accent, 0.12)}; color: {text};
+    text-align: left; font-weight: bold; border: none;
+    border-left: 3px solid {accent}; border-radius: 4px; padding: 0 6px;
+}}
+#StickyGroup:hover {{ background-color: {mix(mix(bg_solid, t['hover'], 130 / 255), accent, 0.12)}; }}
 QScrollBar:horizontal {{
     background: transparent; height: 8px; margin: 2px;
 }}
@@ -235,13 +290,13 @@ QCalendarWidget QAbstractItemView {{
 QCalendarWidget QAbstractItemView:disabled {{ color: {rgba(text, 90)}; }}
 /* ---------------- 其它控件 ---------------- */
 QCheckBox {{ spacing: 6px; }}
-QCheckBox::indicator {{
+QCheckBox::indicator, QTreeWidget#ImportFolders::indicator {{
     width: 15px; height: 15px;
     border: 1px solid {border};
     border-radius: 4px;
     background: {rgba(bg_solid, 120)};
 }}
-QCheckBox::indicator:checked {{
+QCheckBox::indicator:checked, QTreeWidget#ImportFolders::indicator:checked {{
     background: {rgba(accent, 200)};
     border: 1px solid {rgba(accent, 230)};
 }}

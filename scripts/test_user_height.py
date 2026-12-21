@@ -5,8 +5,8 @@ import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
 
-from PySide6.QtWidgets import QApplication
-from PySide6.QtCore import QTimer
+from qt_compat.QtWidgets import QApplication
+from qt_compat.QtCore import QTimer
 
 import core
 import i18n

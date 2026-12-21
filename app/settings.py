@@ -8,12 +8,12 @@ import copy
 import hashlib
 import os
 import shutil
-import traceback
-from datetime import datetime
+import uuid
 
-from PySide6.QtCore import QTimer, Qt, Signal
-from PySide6.QtGui import QColor, QFontDatabase, QGuiApplication, QPixmap
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog,
+from qt_compat import QT5, block_signals, font_families, run_qt
+from qt_compat.QtCore import QTimer, Qt
+from qt_compat.QtGui import QColor, QGuiApplication, QPixmap
+from qt_compat.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog,
                                QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem,
                                QPushButton, QScrollArea, QSizePolicy, QSlider,
@@ -25,9 +25,10 @@ import core
 import theme as theme_mod
 import updater
 from i18n import tr
+from folder_help import FolderGuide, HelpButton
 from widgets import (FramelessDialog, ColorDialog, ConfirmDialog, HotkeyEdit,
                      Toast, combo_text, rounded_pixmap, BgFrame, CountdownDialog,
-                     InputDialog)
+                     FolderCombo, InputDialog)
 
 MAIN_COLOR_ITEMS = [
     ("bg", "主背景色", True), ("text", "文字颜色", False),
@@ -77,19 +78,20 @@ class SettingsWindow(FramelessDialog):
         self.setWindowModality(Qt.NonModal)   # 设置窗不阻塞桌面主窗
         self.app = app
         self.t = app.config.get("theme_settings")
-        for _k in ("done_text", "high", "mid", "low"):
-            self.t.pop(_k, None)
         self._kind = "theme_settings"
         self._edit = self.t
         self.setStyleSheet(theme_mod.build_qss(self.t))
-        self.setMinimumHeight(480)
-        # 高度不超过屏幕，防止小屏/高缩放下窗口超出屏幕导致内容显示不全
-        scr = QGuiApplication.primaryScreen().availableGeometry()
-        self.setMaximumHeight(max(480, scr.height() - 40))
+        # 高缩放时为导航和关闭按钮留出空间，内容页自行滚动。
+        widget = getattr(app, "win", None)
+        screen = widget.screen() if isinstance(widget, QWidget) else QGuiApplication.primaryScreen()
+        scr = screen.availableGeometry()
+        self.setMinimumSize(min(880, scr.width() - 32), min(480, scr.height() - 40))
+        self.setMaximumSize(scr.width() - 32, scr.height() - 40)
         self._theme_timer = QTimer(self, singleShot=True, interval=120,
                                    timeout=self._apply_theme)
         self._diy_save_timer = QTimer(self, singleShot=True, interval=200,
                                       timeout=self.app.config.save)
+        self.finished.connect(self._flush_theme)
 
         row = QHBoxLayout()
         self.nav = QListWidget(fixedWidth=130)
@@ -106,6 +108,9 @@ class SettingsWindow(FramelessDialog):
         self._page_remind()
         self._page_hotkey()
         self._page_data()
+        data_index = self.pages.count() - 1
+        self.pages.currentChanged.connect(
+            lambda index: self._reload_data_list() if index == data_index else None)
         self._page_logs()
         self._page_about()
         self.nav.currentRowChanged.connect(self.pages.setCurrentIndex)
@@ -124,9 +129,8 @@ class SettingsWindow(FramelessDialog):
         """应用设置栏 DIY 背景（面板背景色或图片，0-100 不透明度）。"""
         cfg = cfg or {}
         enabled = bool(cfg.get("enabled"))
-        radius = (self.t or {}).get("radius", 12)
         if isinstance(self.panel, BgFrame):
-            self.panel.set_bg_radius(radius)
+            self.panel.set_panel_theme(self.t)
             if enabled:
                 c = (cfg.get("components") or {}).get("panel") or {}
                 self.panel.set_bg(c.get("color") or "", c.get("image") or "",
@@ -212,18 +216,18 @@ class SettingsWindow(FramelessDialog):
         frow = QHBoxLayout()
         frow.addWidget(QLabel(tr("界面字体")))
         self.font_combo = QComboBox()
-        self.font_combo.addItems(QFontDatabase.families())
-        self.font_combo.setCurrentText(self._edit.get("font_family", "Microsoft YaHei UI"))
-        self.font_combo.currentTextChanged.connect(self._font_changed)
+        self.font_combo.addItems(font_families())
+        self.font_combo.currentTextChanged.connect(
+            lambda name: self._set_style_value("font_family", name))
         frow.addWidget(self.font_combo, 1)
         tlay.addLayout(frow)
 
         # 字号（滑条）
         srow = QHBoxLayout()
         srow.addWidget(QLabel(tr("字号")))
-        self.font_size = QSlider(Qt.Horizontal, minimum=8, maximum=20,
-                                 value=int(self._edit.get("font_size", 10)))
-        self.font_size.valueChanged.connect(self._font_changed)
+        self.font_size = QSlider(Qt.Horizontal, minimum=8, maximum=48)
+        self.font_size.valueChanged.connect(
+            lambda size: self._set_style_value("font_size", size))
         srow.addWidget(self.font_size, 1)
         self.font_size_lbl = QLabel(str(self.font_size.value()))
         self.font_size.valueChanged.connect(
@@ -236,7 +240,8 @@ class SettingsWindow(FramelessDialog):
         orow.addWidget(QLabel(tr("背景不透明度")))
         self.alpha_slider = QSlider(Qt.Horizontal, minimum=0, maximum=100,
                                     value=round(int(self._edit.get("bg_alpha", 208)) / 255 * 100))
-        self.alpha_slider.valueChanged.connect(self._alpha_changed)
+        self.alpha_slider.valueChanged.connect(
+            lambda v: self._set_style_value("bg_alpha", round(v / 100 * 255)))
         orow.addWidget(self.alpha_slider, 1)
         self.alpha_lbl = QLabel(str(self.alpha_slider.value()))
         self.alpha_slider.valueChanged.connect(lambda v: self.alpha_lbl.setText(str(v)))
@@ -270,7 +275,6 @@ class SettingsWindow(FramelessDialog):
         dbox.addWidget(dlab)
         self.diy_grid = QGridLayout()
         self.diy_grid.setHorizontalSpacing(6)
-        self._rebuild_diy_grid()
         dbox.addLayout(self.diy_grid)
         tlay.addWidget(self.diy_box)
         self.diy_box.setVisible(False)
@@ -281,7 +285,8 @@ class SettingsWindow(FramelessDialog):
         rrow.addWidget(QLabel(tr("窗口圆角")))
         self.radius_slider = QSlider(Qt.Horizontal, minimum=0, maximum=24,
                                      value=int(self._edit.get("radius", 12)))
-        self.radius_slider.valueChanged.connect(self._radius_changed)
+        self.radius_slider.valueChanged.connect(
+            lambda v: self._set_style_value("radius", v))
         rrow.addWidget(self.radius_slider, 1)
         self.radius_lbl = QLabel(str(self.radius_slider.value()))
         self.radius_slider.valueChanged.connect(lambda v: self.radius_lbl.setText(str(v)))
@@ -305,7 +310,6 @@ class SettingsWindow(FramelessDialog):
             b.clicked.connect(fn)
             trow.addWidget(b)
         tbar.addLayout(trow)
-        self._theme_bar.setVisible(False)
         tlay.addWidget(self._theme_bar)
 
         # 紧凑模式显示内容（仅紧凑模式主题可见）
@@ -322,6 +326,9 @@ class SettingsWindow(FramelessDialog):
         crow.addWidget(self.show_clock_chk)
         crow.addStretch()
         tlay.addLayout(crow)
+        for slider in (self.font_size, self.alpha_slider, self.radius_slider):
+            slider.sliderReleased.connect(self._flush_theme)
+        self._sync_controls()
 
     def _show_clock_changed(self, v):
         self.app.config.set("window", "show_clock", v)
@@ -343,12 +350,11 @@ class SettingsWindow(FramelessDialog):
         """切换主题目标（桌面/设置栏/紧凑模式）：三个主题共用同一编辑区。"""
         if self._kind == kind:
             return
+        # 切换之前先提交旧目标，避免延迟回调把上一次操作应用到新页面。
+        self._flush_theme()
         self._kind = kind
         self._edit = self.app.config.get(kind)
-        if hasattr(self, "font_size"):
-            # 紧凑模式字号 0=跟随桌面主题，滑条范围放宽
-            self.font_size.setRange(0 if kind == "compact_style" else 8, 48)
-        QTimer.singleShot(0, self._apply_target_change)
+        self._apply_target_change()
 
     def _fmt_size(self, n: int) -> str:
         if n >= 1024 * 1024:
@@ -377,7 +383,6 @@ class SettingsWindow(FramelessDialog):
         self._rebuild_color_grid()
         self._sync_controls()
         self._sync_diy_ui()
-        self._apply_diy()
 
     def _color_items(self):
         return {"theme": MAIN_COLOR_ITEMS,
@@ -406,26 +411,35 @@ class SettingsWindow(FramelessDialog):
             grid.addWidget(btn, row, col + 1)
             hexedit = QLineEdit(fixedWidth=110)
             hexedit.editingFinished.connect(
-                lambda k=key, e=hexedit: self._hex_color(k, e))
+                lambda k=key, e=hexedit, target=self._kind:
+                    self._hex_color(k, e) if target == self._kind and e.isModified() else None)
             grid.addWidget(hexedit, row, col + 2)
             self._color_btns[key] = (btn, hexedit)
-        self._refresh_color_rows()
 
     def _sync_controls(self):
-        self._syncing = True
-        try:
-            self.font_combo.setCurrentText(
-                self._edit.get("font_family") or
-                (self.app.config.get("theme", default={}).get("font_family")
-                 if self._kind == "compact_style" else "Microsoft YaHei UI"))
+        # setRange 自身也会触发 valueChanged。整个读取过程都禁止回写，
+        # 尤其要保留紧凑模式的继承值和透明度原始的 0–255 精度。
+        with block_signals(self.font_combo, self.font_size, self.alpha_slider, self.radius_slider):
+            family = self._edit.get("font_family")
+            if not family and self._kind == "compact_style":
+                family = self.app.config.get("theme", "font_family")
+            family = family or theme_mod.DEFAULT_THEME["font_family"]
+            if self.font_combo.findText(family) < 0:
+                self.font_combo.addItem(family)
+            self.font_combo.setCurrentText(family)
             fs = int(self._edit.get("font_size", 0))
             self.font_size.setRange(0 if self._kind == "compact_style" else 8, 48)
             self.font_size.setValue(fs if self._kind == "compact_style" else fs or 10)
             self.alpha_slider.setValue(round(int(self._edit.get("bg_alpha", 208)) / 255 * 100))
             self.radius_slider.setValue(int(self._edit.get("radius", 12)))
-            self._refresh_color_rows()
-        finally:
-            self._syncing = False
+        self.font_size_lbl.setText(str(self.font_size.value()))
+        self.alpha_lbl.setText(str(self.alpha_slider.value()))
+        self.radius_lbl.setText(str(self.radius_slider.value()))
+        self._refresh_color_rows()
+        if self._kind == "compact_style":
+            for box, key in self._compact_boxes:
+                with block_signals(box):
+                    box.setChecked(key in (self._edit.get("components") or []))
 
     def _refresh_color_rows(self):
         for key, (btn, hexedit) in self._color_btns.items():
@@ -445,27 +459,19 @@ class SettingsWindow(FramelessDialog):
         c = ColorDialog.get_color(self, self.t, QColor(base),
                                   with_alpha=False)
         if c:
-            self._edit[key] = c.name()
-            self._theme_updated()
+            self._set_style_value(key, c.name())
+            self._refresh_color_rows()
 
     def _hex_color(self, key, edit):
         c = QColor(edit.text().strip())
         if c.isValid():
-            self._edit[key] = c.name()
-            self._theme_updated()
+            self._set_style_value(key, c.name())
+        self._refresh_color_rows()
 
-    def _font_changed(self):
-        self._edit["font_family"] = self.font_combo.currentText()
-        self._edit["font_size"] = self.font_size.value()
-        self._theme_updated()
-
-    def _alpha_changed(self, v):
-        self._edit["bg_alpha"] = round(v / 100 * 255)
-        self._theme_updated()
-
-    def _radius_changed(self, v):
-        self._edit["radius"] = v
-        self._theme_updated()
+    def _set_style_value(self, key, value):
+        if self._edit.get(key) != value:
+            self._edit[key] = value
+            self._theme_timer.start()
 
     # ---------------- DIY 背景模式
     DIY_DESKTOP = [("panel", "主面板"), ("header", "头部工具栏"),
@@ -507,14 +513,14 @@ class SettingsWindow(FramelessDialog):
     def _sync_diy_ui(self):
         if not hasattr(self, "diy_chk"):
             return
-        self.diy_chk.setChecked(bool(self._diy_cfg().get("enabled")))
+        with block_signals(self.diy_chk):
+            self.diy_chk.setChecked(bool(self._diy_cfg().get("enabled")))
         self.diy_box.setVisible(self.diy_chk.isChecked())
         self._rebuild_diy_grid()
 
     def _diy_toggled(self, on):
         self._diy_save(enabled=bool(on))
         self.diy_box.setVisible(on)
-        self._apply_diy()
 
     def _diy_comp_style(self, color, image):
         if color:
@@ -565,7 +571,6 @@ class SettingsWindow(FramelessDialog):
         c.update(kw)
         comps[key] = c
         self._diy_save(components=comps)
-        self._apply_diy()
 
     def _pick_diy_comp_image(self, key):
         path, _ = QFileDialog.getOpenFileName(
@@ -586,23 +591,19 @@ class SettingsWindow(FramelessDialog):
         core.remove_theme_image_if_unused(old, self.app.config.data)
         self._refresh_cache_size()
         self._rebuild_diy_grid()
-        self._apply_diy()
 
-    def _theme_updated(self):
-        if getattr(self, "_syncing", False):
-            return
-        self._theme_timer.start()
+    def _flush_theme(self):
+        if self._theme_timer.isActive():
+            self._apply_theme()
+        elif self._diy_save_timer.isActive():
+            self._diy_save_timer.stop()
+            self.app.config.save()
 
     def _apply_theme(self):
-        self.app.config.data[self._kind] = self._edit
+        self._theme_timer.stop()
+        self._diy_save_timer.stop()
         self.app.config.save()
         self.app.apply_theme(self._kind)
-        if self._kind == "compact_style":
-            win = getattr(self.app, "win", None)
-            if win is not None:
-                win._apply_compact_style()
-                win._update_compact_text()
-        self._refresh_color_rows()
 
     def _refresh_theme_combo(self):
         self.theme_combo.clear()
@@ -610,6 +611,8 @@ class SettingsWindow(FramelessDialog):
 
     def _refresh_theme_ui(self):
         """主题变更后刷新编辑区控件与缓存大小。"""
+        self._theme_timer.stop()
+        self._diy_save_timer.stop()
         self._edit = self.app.config.data.get(self._kind, self._edit)
         self._sync_controls()
         self._sync_diy_ui()
@@ -623,18 +626,12 @@ class SettingsWindow(FramelessDialog):
         entry = saved.get(name)
         if not entry:
             return
-        if "theme" not in entry:
+        if not any(k in entry for k in ("theme", "theme_settings", "compact_style")):
             entry = {"theme": entry}   # 兼容旧格式
-        self.app.config.data["theme"] = copy.deepcopy(entry.get("theme") or {})
-        self.app.config.data["theme_settings"] = copy.deepcopy(
-            entry.get("theme_settings") or dict(theme_mod.DEFAULT_THEME_SETTINGS))
-        if entry.get("compact_style"):
-            # 主题自带紧凑配置（含图片背景）：整体替换
-            self.app.config.data["compact_style"] = copy.deepcopy(entry["compact_style"])
-        else:
-            # 主题无紧凑配置（默认条目/旧主题）：重置为干净的默认结构（清掉图片背景）
-            self.app.config.data["compact_style"] = copy.deepcopy(
-                core.DEFAULT_CONFIG["compact_style"])
+        for part in ("theme", "theme_settings", "compact_style"):
+            # 旧主题可能只保存了改过的字段，缺失项取默认值，不沿用上个主题。
+            values = entry.get(part) or {}
+            self.app.config.data[part] = copy.deepcopy({**core.DEFAULT_CONFIG[part], **values})
         self.app.config.save()
         self.app.apply_theme("all")
         self._refresh_theme_ui()
@@ -719,16 +716,11 @@ class SettingsWindow(FramelessDialog):
                     if part not in th.get("parts", {}):
                         continue
                     value = self._unpack_theme_value(th["parts"][part], assets)
-                    if part == "theme":
-                        value = {**theme_mod.DEFAULT_THEME, **(value or {})}
-                    elif part == "theme_settings":
-                        value = {**theme_mod.DEFAULT_THEME_SETTINGS, **(value or {})}
+                    if not isinstance(value, dict):
+                        raise ValueError("Invalid theme")
+                    if part == "theme_settings":
                         for _k in ("done_text", "high", "mid", "low"):
                             value.pop(_k, None)
-                    elif part == "compact_style":
-                        base_cfg = dict(core.DEFAULT_CONFIG["compact_style"])
-                        base_cfg.update(value or {})
-                        value = base_cfg
                     entry[part] = value
                 if not entry:
                     return
@@ -831,15 +823,28 @@ class SettingsWindow(FramelessDialog):
 
     def _compact_content_save(self, *_):
         comps = [key for box, key in self._compact_boxes if box.isChecked()]
-        cfg = dict(self.app.config.get("compact_style", default={}))
-        cfg["components"] = comps
-        self.app.config.set("compact_style", cfg)
+        self.app.config.set("compact_style", "components", comps)
         win = getattr(self.app, "win", None)
         if win is not None:
             win._update_compact_text()
+            win._sync_clock_timer()
 
     # ================================================================ 文件夹设置
+    def _help_button(self, topic):
+        button = HelpButton(topic)
+        button.clicked.connect(lambda: self._open_folder_help(topic))
+        return button
+
+    def _open_folder_help(self, topic):
+        if self.folder_guide is None:
+            self.folder_guide = FolderGuide(self, self.t)
+        self.folder_guide.show_topic(topic)
+        self.folder_guide.show()
+        self.folder_guide.raise_()
+        self.folder_guide.activateWindow()
+
     def _page_folder(self):
+        self.folder_guide = None
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setAlignment(Qt.AlignTop)
@@ -847,41 +852,62 @@ class SettingsWindow(FramelessDialog):
         scroll = self._wrap_scroll(w)
         self.pages.addWidget(scroll)
 
-        lay.addWidget(QLabel(tr("父目录（所有自动生成的文件夹都在这里）")))
+        heading = QHBoxLayout()
+        heading.addWidget(QLabel(tr("父目录（所有自动生成的文件夹都在这里）")))
+        heading.addWidget(self._help_button("base"))
+        heading.addStretch()
+        lay.addLayout(heading)
         row = QHBoxLayout()
         self.base_edit = QLineEdit(self.app.config.get("base_folder",
                                                        default=core.DEFAULT_BASE_FOLDER))
         self.base_edit.editingFinished.connect(self._save_base_edit)
         row.addWidget(self.base_edit, 1)
-        btn = QPushButton(tr("浏览…"))
+        btn = QPushButton(tr("浏览…"), objectName="BrowseBase")
         btn.clicked.connect(self._browse_base)
         row.addWidget(btn)
         lay.addLayout(row)
 
-        btn_open = QPushButton(tr("打开父目录"))
+        actions = QHBoxLayout()
+        btn_open = QPushButton(tr("打开父目录"), objectName="OpenBase")
         btn_open.clicked.connect(self._open_base)
-        lay.addWidget(btn_open)
+        actions.addWidget(btn_open)
+        self.import_projects = QPushButton(tr("批量导入项目…"), objectName="AccentButton")
+        self.import_projects.clicked.connect(self._import_projects)
+        actions.addWidget(self.import_projects)
+        actions.addWidget(self._help_button("import"))
+        lay.addLayout(actions)
+        hint = QLabel(tr("导入已有项目时，可另选父目录。预览并勾选直属子文件夹，不改变上方设置。"),
+                      wordWrap=True, objectName="FolderHint")
+        lay.addWidget(hint)
 
         # ---- 平行生成规则管理（多条规则，创建事项时自主选用）
         lay.addSpacing(10)
         rrow = QHBoxLayout()
         rrow.addWidget(QLabel(tr("生成规则")))
-        self.rule_combo = QComboBox()
+        rrow.addWidget(self._help_button("rules"))
+        self.rule_combo = FolderCombo()
         self.rule_combo.currentIndexChanged.connect(self._rule_combo_changed)
         rrow.addWidget(self.rule_combo, 1)
-        for text, fn in [("＋ 新建", self._add_rule), ("✏ 重命名", self._rename_rule),
-                         ("🗑 删除", self._delete_rule)]:
+        for text, fn in [("＋ 新建", self._add_rule), ("重命名", self._rename_rule),
+                         ("删除", self._delete_rule)]:
             b = QPushButton(tr(text))
             b.clicked.connect(fn)
             rrow.addWidget(b)
         lay.addLayout(rrow)
-        rtips = QLabel(tr("可创建多条平行规则（如「财务规则」「运营规则」），在「⚡ 来活了」创建事项时可自主选择用哪条规则生成文件夹"))
+        rtips = QLabel(tr("每条规则对应一种目录结构。添加工作时，可在「文件夹」中选择要用的规则。"))
         rtips.setWordWrap(True)
-        rtips.setStyleSheet(f"color:{theme_mod.rgba(self.t['text'], 160)};")
+        rtips.setObjectName("FolderHint")
         lay.addWidget(rtips)
 
         # ---- 文件夹生成规则树
-        lay.addWidget(QLabel(tr("规则结构（层级可增删、上下移、改名）")))
+        tree_header = QHBoxLayout()
+        tree_header.addWidget(QLabel(tr("文件夹层级")))
+        tree_header.addWidget(self._help_button("levels"))
+        tree_header.addSpacing(18)
+        tree_header.addWidget(QLabel(tr("命名模板")))
+        tree_header.addWidget(self._help_button("template"))
+        tree_header.addStretch()
+        lay.addLayout(tree_header)
         self.rule_tree = QTreeWidget()
         self.rule_tree.setColumnCount(3)
         self.rule_tree.setHeaderLabels([tr("结构"), tr("命名模板"), tr("示例")])
@@ -889,7 +915,8 @@ class SettingsWindow(FramelessDialog):
         self.rule_tree.setIndentation(18)
         self.rule_tree.setUniformRowHeights(True)
         self.rule_tree.setAlternatingRowColors(False)
-        self.rule_tree.setColumnWidth(0, 110)
+        self.rule_tree.setColumnWidth(0, max(110, self.rule_tree.fontMetrics().horizontalAdvance(
+            tr("第{n}层").format(n=10)) + 58))
         self.rule_tree.setColumnWidth(1, 190)
         self.rule_tree.setColumnWidth(2, 220)
         lay.addWidget(self.rule_tree, 1)
@@ -898,31 +925,34 @@ class SettingsWindow(FramelessDialog):
         for text, fn in [("＋ 添加层级", self._add_rule_level),
                          ("▲ 上移", lambda: self._move_rule_level(-1)),
                          ("▼ 下移", lambda: self._move_rule_level(1)),
-                         ("🗑 删除层级", self._remove_rule_level)]:
+                         ("删除层级", self._remove_rule_level)]:
             b = QPushButton(tr(text))
             b.clicked.connect(fn)
             brow.addWidget(b)
         lay.addLayout(brow)
 
-        rtip = QLabel(tr("模板占位符：{Y}=年份  {M}=月份  {D}=日  {name}=事项名称（层级可增删、上下移、改名）"))
+        rtip = QLabel(tr("点击中间列编辑，右侧预览结果。{Y} 年份   {M} 月份   {D} 日期   {name} 事项名称"))
         rtip.setWordWrap(True)
-        rtip.setStyleSheet(f"color:{theme_mod.rgba(self.t['text'], 160)};")
+        rtip.setObjectName("FolderHint")
         lay.addWidget(rtip)
         self._reload_rule_combo()
-        self._reload_rule_tree()
 
         # ---- 快捷自定义子文件夹（可选直接绑定）
         lay.addSpacing(10)
-        lay.addWidget(QLabel(tr("快捷自定义子文件夹（可选：可直接把事项绑定到这些文件夹）")))
+        quick_header = QHBoxLayout()
+        quick_header.addWidget(QLabel(tr("快捷子文件夹")))
+        quick_header.addWidget(self._help_button("quick"))
+        quick_header.addStretch()
+        lay.addLayout(quick_header)
         self.folder_list = QListWidget()
         self.folder_list.setSelectionMode(QListWidget.ExtendedSelection)  # 支持批量
         lay.addWidget(self.folder_list)
         brow2 = QHBoxLayout()
         for text, fn in [("＋ 新建", self._add_custom_folder),
-                         ("✏ 重命名", self._rename_custom_folder),
-                         ("🗑 移除", self._remove_custom_folder),
-                         ("🗑 批量删除", self._remove_custom_folders),
-                         ("📂 打开", self._open_custom_folder)]:
+                         ("重命名", self._rename_custom_folder),
+                         ("移除", self._remove_custom_folder),
+                         ("批量移除", self._remove_custom_folders),
+                         ("打开", self._open_custom_folder)]:
             b = QPushButton(tr(text))
             b.clicked.connect(fn)
             brow2.addWidget(b)
@@ -942,6 +972,7 @@ class SettingsWindow(FramelessDialog):
         self.rule_combo.setCurrentIndex(max(0, self.rule_combo.findText(cur)))
         self.rule_combo.blockSignals(False)
         self._rule_idx = max(0, self.rule_combo.currentIndex())
+        self._reload_rule_tree()
 
     def _rule_combo_changed(self, idx):
         self._rule_idx = max(0, idx)
@@ -999,8 +1030,8 @@ class SettingsWindow(FramelessDialog):
             rl[idx]["levels"] = levels
         self._rule_levels = levels
         base = self.app.config.get("base_folder", default=core.DEFAULT_BASE_FOLDER)
-        today = datetime.now().date()
-        sample = "项目111"
+        today = core.now().date()
+        sample = tr("春季海报")
         self.rule_tree.clear()
         root = QTreeWidgetItem([os.path.basename(base) or base, tr("父目录"), "—"])
         self.rule_tree.addTopLevelItem(root)
@@ -1014,7 +1045,7 @@ class SettingsWindow(FramelessDialog):
             it.setExpanded(True)
             edit = QLineEdit(tpl)
             edit.setStyleSheet("background:transparent;border:none;padding:0 4px;")
-            edit.setFixedHeight(24)
+            edit.setMinimumHeight(24)
             edit.textChanged.connect(lambda t, idx=i: self._rule_template_changed(idx, t))
             self.rule_tree.setItemWidget(it, 1, edit)
             self._rule_items.append(it)
@@ -1034,9 +1065,8 @@ class SettingsWindow(FramelessDialog):
             return
         self._rule_levels[idx]["template"] = text
         self._save_folder_rules()
-        base = self.app.config.get("base_folder", default=core.DEFAULT_BASE_FOLDER)
-        today = datetime.now().date()
-        ex = core.render_folder_template(text, today, "项目111")
+        today = core.now().date()
+        ex = core.render_folder_template(text, today, tr("春季海报"))
         if idx + 1 < len(self._rule_items):
             self._rule_items[idx + 1].setText(2, ex)
 
@@ -1052,13 +1082,17 @@ class SettingsWindow(FramelessDialog):
     def _add_rule_level(self):
         if not getattr(self, "_rule_levels", None):
             return
-        self._rule_levels.append({"template": "子文件夹"})
+        self._rule_levels.append({"template": tr("子文件夹")})
         self._save_folder_rules()
         self._reload_rule_tree()
+        self.rule_tree.setCurrentItem(self._rule_items[-1])
 
     def _remove_rule_level(self):
         idx = self._selected_rule_index()
         if 0 <= idx < len(self._rule_levels):
+            if len(self._rule_levels) == 1:
+                Toast.show_text(tr("请至少保留一个文件夹层级"))
+                return
             self._rule_levels.pop(idx)
             self._save_folder_rules()
             self._reload_rule_tree()
@@ -1071,6 +1105,7 @@ class SettingsWindow(FramelessDialog):
                 self._rule_levels[j], self._rule_levels[idx]
             self._save_folder_rules()
             self._reload_rule_tree()
+            self.rule_tree.setCurrentItem(self._rule_items[j + 1])
 
     # ---------------- 快捷自定义子文件夹
     def _reload_folder_list(self):
@@ -1140,7 +1175,7 @@ class SettingsWindow(FramelessDialog):
     def _remove_custom_folders(self):
         names = [i.text() for i in self.folder_list.selectedItems()]
         if not names:
-            Toast.show_text(tr("请先在列表中选择要删除的子文件夹（可多选）"))
+            Toast.show_text(tr("请先选择要移除的子文件夹（可多选）"))
             return
         msg = tr("从列表中移除 {n} 个子文件夹？\n（不会删除磁盘上已存在的内容）\n\n") \
             .replace("{n}", str(len(names))) + \
@@ -1169,7 +1204,7 @@ class SettingsWindow(FramelessDialog):
     def _save_base_edit(self):
         """父目录手动输入：编辑完成（回车/失焦）即保存，避免改不回来。"""
         d = (self.base_edit.text() or "").strip()
-        if d:
+        if d and d != self.app.config.get("base_folder"):
             self.app.config.set("base_folder", d)
             core.log.info(f"修改父目录: {d}")
             self._reload_rule_tree()
@@ -1191,6 +1226,17 @@ class SettingsWindow(FramelessDialog):
             core.log.info(f"修改父目录: {d}")
             self._reload_rule_tree()
 
+    def _import_projects(self):
+        from projects import ProjectImportDialog
+        source = QFileDialog.getExistingDirectory(
+            self, tr("选择项目所在的父目录"), self.base_edit.text())
+        if source:
+            dialog = ProjectImportDialog(self, self.t, self.app.store, source)
+            dialog.imported.connect(self._reload_data_list)
+            dialog.imported.connect(self.app.items_changed)
+            run_qt(dialog)
+            dialog.deleteLater()
+
     # ================================================================ 提醒设置
     def _page_remind(self):
         w = QWidget()
@@ -1207,13 +1253,8 @@ class SettingsWindow(FramelessDialog):
 
         arow = QHBoxLayout()
         arow.addWidget(QLabel(tr("默认提前提醒")))
-        self.todo_advance = QComboBox()
-        from editor import ADVANCE_OPTIONS
-        for name, v in ADVANCE_OPTIONS[:-1]:
-            self.todo_advance.addItem(tr(name), v)
-        cur = r.get("todo_advance_minutes", 0)
-        idx = next((i for i, (_, v) in enumerate(ADVANCE_OPTIONS) if v == cur), 0)
-        self.todo_advance.setCurrentIndex(idx)
+        from editor import advance_combo
+        self.todo_advance = advance_combo(r.get("todo_advance_minutes", 0))
         arow.addWidget(self.todo_advance, 1)
         lay.addLayout(arow)
 
@@ -1286,18 +1327,20 @@ class SettingsWindow(FramelessDialog):
         lay.addWidget(btn)
 
     def _save_remind(self):
-        self.app.config.set("reminder", {
+        self.app.config.data["reminder"] = {
             "todo_enabled": self.todo_enabled.isChecked(),
             "todo_advance_minutes": self.todo_advance.currentData(),
             "recur_enabled": self.recur_enabled.isChecked(),
-            "remind_enabled": self.remind_enabled.isChecked()})
+            "remind_enabled": self.remind_enabled.isChecked()}
         self.app.config.set("offwork", {
             "enabled": self.off_enabled.isChecked(),
             "time": f"{self.off_hour.currentText()}:{self.off_min.currentText()}",
             "format": self.off_format.currentData(),
             "weekdays_only": self.off_weekdays.isChecked(),
             "template": self.off_template.text().strip() or "距下班 {n}"})
-        core.set_autostart(self.autostart_chk.isChecked())
+        if self.autostart_chk.isChecked() != core.autostart_enabled():
+            core.set_autostart(self.autostart_chk.isChecked())
+        self.app.reminders.reconcile()
         self.app.win._refresh_clock_panel_visibility()
         Toast.show_text(tr("提醒设置已保存"))
 
@@ -1363,10 +1406,9 @@ class SettingsWindow(FramelessDialog):
         self.data_search.textChanged.connect(lambda _: self._data_timer.start())
         row.addWidget(self.data_search, 1)
         self.data_type = QComboBox()
-        for text, v in [("全部类型", None), ("工作记录", "record"),
-                        ("待办事项", "todo"), ("循环任务", "recur"),
-                        ("提醒", "remind")]:
-            self.data_type.addItem(tr(text), v)
+        self.data_type.addItem(tr("全部类型"), None)
+        for kind in core.TYPE_NAMES:
+            self.data_type.addItem(core.type_name(kind), kind)
         self.data_type.currentIndexChanged.connect(self._reload_data_list)
         row.addWidget(self.data_type)
         lay.addLayout(row)
@@ -1417,39 +1459,38 @@ class SettingsWindow(FramelessDialog):
         self._reload_data_list()
 
     def _factory_reset(self):
+        base = self.app.config.get("base_folder", default=core.DEFAULT_BASE_FOLDER)
+        folders = core.removable_folders(self.app.store.items, self.app.store.items, base)
+        checkbox = (tr("同时删除当前父目录下由应用生成的 {n} 个项目文件夹（不可恢复）")
+                    .format(n=len(folders)) if folders else None)
         ok, del_folders = ConfirmDialog.ask(
             self, self.t, tr("恢复出厂设置 · 第一步确认"),
             tr("即将执行：\n· 清除全部事项数据\n· 恢复所有默认设置（主题 / 快捷键 / 窗口 / 文件夹规则等）\n\n"
                "此操作不可撤销！\n\n点击「继续」后将进入 10 秒倒计时二次确认。"),
-            checkbox=tr("⚠ 同时删除所有项目文件夹（工作文件夹\\ 及其中全部内容，不可恢复！）"),
+            checkbox=checkbox,
             ok_text=tr("继续"), warn_checkbox=True)
         if not ok:
             return
         d = CountdownDialog(
             self, self.t, tr("恢复出厂设置 · 二次确认"),
-            tr("即将清除全部数据") + (tr("，并删除全部项目文件夹（不可恢复）") if del_folders else "")
+            tr("即将清除全部数据") + (tr("，并删除所选的应用生成目录（不可恢复）") if del_folders else "")
             + tr("，请三思！"),
             seconds=10)
-        if d.exec() != QDialog.Accepted:
+        if run_qt(d) != QDialog.Accepted:
             return
         core.log.warning("执行恢复出厂设置" + ("（含删除项目文件夹）" if del_folders else ""))
-        base = self.app.config.get("base_folder", default=core.DEFAULT_BASE_FOLDER)
-        if del_folders and os.path.isdir(base):
-            try:
-                shutil.rmtree(base)
-                core.log.warning(f"已删除项目文件夹: {base}")
-            except Exception:
-                core.log.error(f"删除项目文件夹失败 {base}:\n"
-                               + traceback.format_exc())
+        if not self.app.store.replace_items([]):
+            Toast.show_text(tr("保存失败，原数据未改动。请检查磁盘空间和写入权限后重试。"))
+            return
+        if del_folders:
+            core.delete_folders(folders)
         lang = self.app.config.get("language", default="zh")
         self.app.config.data = json.loads(json.dumps(core.DEFAULT_CONFIG))
         self.app.config.data["language"] = lang   # 保留当前语言，重置后不跳变
         self.app.config.save()
-        self.app.store.items = []
-        self.app.store.save()
         self.close()
         self.app.apply_theme("all")
-        self.app.win.refresh()
+        self.app.items_changed()
         Toast.show_text(tr("已恢复出厂设置"))
 
     def _reload_data_list(self):
@@ -1498,8 +1539,9 @@ class SettingsWindow(FramelessDialog):
                 self.recur_history.addItem(tr("（暂无完成记录）"))
 
     def _selected_items(self):
-        ids = [i.data(Qt.UserRole) for i in self.data_list.selectedItems()]
-        return [self.app.store.find(i) for i in ids if self.app.store.find(i)]
+        indexed = {item["id"]: item for item in self.app.store.items}
+        ids = (i.data(Qt.UserRole) for i in self.data_list.selectedItems())
+        return [indexed[i] for i in ids if i in indexed]
 
     def _export(self, all_items):
         items = self.app.store.items if all_items else self._selected_items()
@@ -1511,7 +1553,12 @@ class SettingsWindow(FramelessDialog):
                                        ["JSON", "CSV"], 0)
         if not ok:
             return
-        path = core.export_items(items, fmt.lower())
+        try:
+            core.export_items(items, fmt.lower())
+        except OSError:
+            core.log.exception("导出失败")
+            Toast.show_text(tr("保存失败，原数据未改动。请检查磁盘空间和写入权限后重试。"))
+            return
         Toast.show_text(tr("已导出到 导出 目录"))
         core.open_folder(core.EXPORT_DIR)
 
@@ -1526,9 +1573,9 @@ class SettingsWindow(FramelessDialog):
             core.log.error(f"导入失败: {e}")
             Toast.show_text(tr("导入失败：文件格式错误"))
             return
-        self._do_import(new_items)
-        self._reload_data_list()
-        self.app.win.refresh()
+        if self._do_import(new_items):
+            self._reload_data_list()
+            self.app.items_changed()
 
     def _do_import(self, new_items):
         existing = {core.dup_key(i): i for i in self.app.store.items}
@@ -1542,49 +1589,57 @@ class SettingsWindow(FramelessDialog):
                 checkbox=tr("覆盖重复项"), ok_text=tr("开始导入"))
             if not ok:
                 return
+        items = list(self.app.store.items)
+        used = {i["id"] for i in items}
         added = 0
         for it in new_items:
             key = core.dup_key(it)
             if key in existing:
                 if overwrite:
-                    self.app.store.items.remove(existing[key])
+                    previous = existing[key]
+                    items.remove(previous)
+                    used.discard(previous["id"])
                 else:
                     continue
-            self.app.store.items.append(it)
+            if it["id"] in used:
+                it["id"] = uuid.uuid4().hex[:12]
+            used.add(it["id"])
+            items.append(it)
+            existing[key] = it
             added += 1
-        self.app.store.save()
+        if added and not self.app.store.replace_items(items):
+            Toast.show_text(tr("保存失败，原数据未改动。请检查磁盘空间和写入权限后重试。"))
+            return
         core.log.info(f"导入完成：新增 {added} 条（共 {len(new_items)} 条）")
         Toast.show_text(tr("导入完成：新增 {n} 条").replace("{n}", str(added)))
+        return added
 
     def _delete_selected(self):
         items = self._selected_items()
         if not items:
             Toast.show_text(tr("请先在列表中选择要删除的事项"))
             return
-        bound = [i for i in items if i.get("folder")]
+        folders = core.removable_folders(items, self.app.store.items)
         msg = tr("即将删除 {n} 条事项：\n").replace("{n}", str(len(items))) + \
               "\n".join(f"· {i['title']}" for i in items[:8])
         if len(items) > 8:
             msg += tr("…等共 {n} 条").replace("{n}", str(len(items)))
         checkbox = None
-        if bound:
-            msg += tr("其中 {n} 条已绑定工作文件夹。").replace("{n}", str(len(bound)))
-            checkbox = tr("同时删除绑定的工作文件夹（不可恢复！）")
+        if folders:
+            checkbox = tr("同时删除由应用生成的 {n} 个项目文件夹（不可恢复）").format(n=len(folders))
+        if any(i.get("folder") or i["type"] == "program" for i in items):
+            msg += "\n\n" + tr("外部绑定目录、程序和快捷方式会保留。")
         ok, del_folder = ConfirmDialog.ask(self, self.t, tr("确认删除"), msg,
                                            checkbox=checkbox, ok_text=tr("删除"))
         if not ok:
             return
+        if not self.app.store.delete([i["id"] for i in items]):
+            Toast.show_text(tr("保存失败，原数据未改动。请检查磁盘空间和写入权限后重试。"))
+            return
         if del_folder:
-            for i in bound:
-                try:
-                    if i["folder"] and os.path.isdir(i["folder"]):
-                        shutil.rmtree(i["folder"])
-                        core.log.info(f"删除文件夹: {i['folder']}")
-                except Exception:
-                    core.log.error(f"删除文件夹失败 {i['folder']}")
-        self.app.store.delete([i["id"] for i in items])
+            core.delete_folders(folders)
         self._reload_data_list()
-        self.app.win.refresh()
+        self.app.items_changed()
         Toast.show_text(tr("已删除 {n} 条").replace("{n}", str(len(items))))
 
     def _remove_tag(self, lw_item):
@@ -1684,8 +1739,9 @@ class SettingsWindow(FramelessDialog):
         up_sep = QLabel(tr("软件更新"))
         up_sep.setStyleSheet(f"font-weight:bold;margin-top:10px;color:{self.t['accent']};")
         lay.addWidget(up_sep)
+        edition = tr("Win7 兼容版") if QT5 else tr("标准版")
         lay.addWidget(QLabel(
-            tr("当前版本：{v}").replace("{v}", "v" + core.APP_VERSION)))
+            tr("当前版本：{v}").format(v=f"v{core.APP_VERSION} · {edition} (x64)")))
         # 更新源标识（GitHub 不可达时自动切换国内镜像）
         src = self.app.config.get("update", "last_source", default="")
         src_txt = tr("当前更新源：国内镜像") if src == "mirror" \
@@ -1694,7 +1750,7 @@ class SettingsWindow(FramelessDialog):
         self.upd_source_lbl.setStyleSheet(
             f"color:{theme_mod.rgba(self.t['text'], 170)};")
         lay.addWidget(self.upd_source_lbl)
-        self.upd_check_chk = QCheckBox(tr("启动时检查更新（仅连接 GitHub Releases 公共接口，不收集任何信息）"))
+        self.upd_check_chk = QCheckBox(tr("启动时检查更新（GitHub Releases 或备用镜像）"))
         self.upd_check_chk.setChecked(
             bool(self.app.config.get("update", "check", default=True)))
         self.upd_check_chk.toggled.connect(self._upd_check_changed)

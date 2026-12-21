@@ -9,7 +9,7 @@ from __future__ import annotations
 import ctypes
 from ctypes import POINTER, cast, c_bool, c_int, c_ssize_t
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from qt_compat.QtCore import QObject, QTimer, Signal
 
 WH_KEYBOARD_LL = 13
 WM_KEYDOWN = 0x0100
@@ -36,6 +36,7 @@ HOOKPROC = ctypes.CFUNCTYPE(c_ssize_t, c_int,
 class HotkeyPoller(QObject):
     """全局快捷键（替代旧的 50ms 常驻轮询，接口不变）。"""
     fired = Signal(str)
+    desktop_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -90,7 +91,7 @@ class HotkeyPoller(QObject):
     @staticmethod
     def _focus_in_edit() -> bool:
         try:
-            from PySide6.QtWidgets import QApplication
+            from qt_compat.QtWidgets import QApplication
             from widgets import HotkeyEdit
             return isinstance(QApplication.focusWidget(), HotkeyEdit)
         except Exception:
@@ -104,6 +105,11 @@ class HotkeyPoller(QObject):
         if vk in self._down:               # 系统自动重复，忽略
             return
         self._down.add(vk)
+        # 只通知桌面窗口准备切换，仍由 Windows 处理 Win+D。
+        # 不把 Win+Ctrl+D（新桌面）或其他修饰键组合当作显示桌面。
+        if (vk == 0x44 and self._group_down((0x5B, 0x5C))
+                and not self._group_down((0x10, 0x11, 0x12))):
+            self.desktop_requested.emit()
         self._evaluate()
 
     def _key_up(self, vk: int):

@@ -3,26 +3,59 @@
 折叠/展开、拖拽排序、搜索、边缘缩放、紧凑模式。"""
 from __future__ import annotations
 
+import os
+from bisect import bisect_right
 from datetime import date, datetime, timedelta
 
-from PySide6.QtCore import QEvent, QRect, Qt, QTimer
-from PySide6.QtGui import QCursor, QFont, QGuiApplication
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel,
+from qt_compat import global_point, local_y, run_qt
+from qt_compat.QtCore import QEvent, QPoint, QRect, Qt, QTimer
+from qt_compat.QtGui import QColor, QCursor, QFont, QFontMetrics, QGuiApplication, QPainter, QPolygon
+from qt_compat.QtWidgets import (QFrame, QHBoxLayout, QLabel,
                                QLineEdit, QPushButton, QScrollArea, QVBoxLayout,
                                QWidget)
 
 import core
 import theme as theme_mod
-from core import log
 from i18n import tr, current_lang
-from widgets import (BgFrame, CompactIconButton,
-                     set_click_through, set_window_z_order, apply_frosted,
-                     unembed_from_desktop, apply_window_corners,
+from program_icons import ProgramIcon
+from widgets import (BgFrame, CloseIconButton, CompactIconButton, Toast, styled_menu,
+                     set_click_through, set_window_z_order,
+                     apply_window_corners,
                      _EdgeResizableMixin)
 
 WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"]
 WEEKDAYS_EN = ["Monday", "Tuesday", "Wednesday", "Thursday",
                "Friday", "Saturday", "Sunday"]
+
+
+class SearchEdit(QLineEdit):
+    """带主题色清空按钮，空白处仍可用于拖动主窗。"""
+
+    def __init__(self):
+        super().__init__(placeholderText=tr("🔍 搜索…"))
+        self.clear_button = CloseIconButton(self, objectName="ClearSearch")
+        self.clear_button.setFixedSize(20, 20)
+        self.clear_button.setFocusPolicy(Qt.NoFocus)
+        self.clear_button.setCursor(Qt.PointingHandCursor)
+        self.clear_button.setToolTip(tr("清空搜索"))
+        self.clear_button.setAccessibleName(tr("清空搜索"))
+        self.clear_button.hide()
+        self.clear_button.clicked.connect(self._clear)
+        self.textChanged.connect(self._show_clear)
+
+    def _show_clear(self, text):
+        visible = bool(text)
+        if self.clear_button.isVisibleTo(self) != visible:
+            self.setTextMargins(0, 0, 20 if visible else 0, 0)
+            self.clear_button.setVisible(visible)
+
+    def _clear(self):
+        self.clear()
+        self.setFocus()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.clear_button.move(self.width() - 24, (self.height() - 20) // 2)
 
 
 # ---------------------------------------------------------------- 提醒行（独立区域）
@@ -42,25 +75,32 @@ class ReminderChip(QFrame):
         lay.setContentsMargins(8, 3, 8, 3)
         lay.setSpacing(4)
         lay.addWidget(DragHandle(self), 0, Qt.AlignVCenter)
-        rt = core.parse_dt(item.get("remind_time"))
-        overdue = bool(rt and rt < core.now())
-        time_txt = rt.strftime("%m-%d %H:%M") if rt else item.get("remind_time", "")
-        color = t["high"] if overdue else t["text"]
+        self.when = core.parse_dt(item.get("remind_time"))
+        time_txt = self.when.strftime("%m-%d %H:%M") if self.when else ""
         full = f"⏰ {time_txt} {item['title']}"
         self.lbl = QLabel(full)
         self.lbl.setWordWrap(True)
-        self.lbl.setStyleSheet(f"color:{color};")
+        self.overdue = None
+        self.refresh_soft(core.now())
         self.lbl.setToolTip(full)
         lay.addWidget(self.lbl)
         self.setStyleSheet(
             f"#ReminderChip{{background-color:{theme_mod.rgba(t['accent'],60)};"
             f"border-radius:8px;}}")
 
+    def refresh_soft(self, now):
+        overdue = bool(self.when and self.when < now)
+        if self.overdue != overdue:
+            self.overdue = overdue
+            color = self.t["high" if overdue else "text"]
+            self.lbl.setStyleSheet(f"color:{color};")
+
     def mousePressEvent(self, e):
-        if e.button() == Qt.RightButton:
-            self.win.app.reminder_context_menu(self.item, QCursor.pos())
-        elif e.button() == Qt.LeftButton:
+        if e.button() == Qt.LeftButton:
             self.win.app.edit_reminder(self.item)
+
+    def contextMenuEvent(self, e):
+        self.win.app.reminder_context_menu(self.item, e.globalPos())
 
 
 # ---------------------------------------------------------------- 拖拽手柄
@@ -84,6 +124,26 @@ class DragHandle(QLabel):
         self.row.win._drag_end()
 
 
+class LaunchButton(QPushButton):
+    """用矢量三角形表示启动，避免主题字体缺少符号或绘制成彩色表情。"""
+
+    def __init__(self, color, path):
+        super().__init__(objectName="FlatButton")
+        self.setFixedSize(24, 24)
+        self.setAccessibleName(tr("打开程序"))
+        self.setToolTip(tr("打开程序") + "\n" + path)
+        self.color = QColor(color)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(self.color)
+        painter.drawPolygon(QPolygon([QPoint(8, 5), QPoint(19, 12), QPoint(8, 19)]))
+        painter.end()
+
+
 # ---------------------------------------------------------------- 事项行
 class ItemRow(QFrame):
     def __init__(self, win, item: dict, group_key: str | None):
@@ -97,15 +157,16 @@ class ItemRow(QFrame):
         lay.setContentsMargins(2, 3, 4, 3)
         lay.setSpacing(4)
 
-        # 优先级色条（网址直达用自定义颜色）
-        if item["type"] == "link":
+        shortcut = item["type"] in core.SHORTCUT_TYPES
+        target = item.get("program_path" if item["type"] == "program" else "url") or ""
+        if shortcut:
             pcolor = item.get("bar_color") or t["accent"]
         else:
             pcolor = t.get(item.get("priority", "mid"), t["mid"])
         strip = QFrame(fixedWidth=4, fixedHeight=22)
         strip.setStyleSheet(f"background-color:{pcolor};border-radius:2px;")
-        if item["type"] == "link":
-            strip.setToolTip(item.get("url") or "")
+        if shortcut:
+            strip.setToolTip(target)
         else:
             pname = core.priority_name(item.get("priority", "mid"))
             strip.setToolTip(f"Priority: {pname}" if current_lang() == "en"
@@ -113,20 +174,18 @@ class ItemRow(QFrame):
         lay.addWidget(strip, 0, Qt.AlignVCenter)
 
         # 待办拖拽手柄（待办/循环任务/网址直达 可手动排序）
-        if item["type"] in ("todo", "recur", "link") \
+        if item["type"] in ("todo", "recur", *core.SHORTCUT_TYPES) \
                 and not item.get("done") and group_key:
             lay.addWidget(DragHandle(self), 0, Qt.AlignVCenter)
 
+        if item["type"] == "program":
+            icon = ProgramIcon()
+            lay.addWidget(icon, 0, Qt.AlignVCenter)
+            icon.set_source(target, item.get("program_icon"))
+
         # 标题（删除线，超长自动换行）
-        done = self.is_done()
         self.title_lbl = QLabel(item["title"])
         self.title_lbl.setWordWrap(True)
-        f = QFont()
-        f.setStrikeOut(done)
-        self.title_lbl.setFont(f)
-        overdue = self.is_overdue()
-        color = t["high"] if overdue else (t["done_text"] if done else t["text"])
-        self.title_lbl.setStyleSheet(f"color:{color};")
         lay.addWidget(self.title_lbl, 1)
 
         # 标签
@@ -137,30 +196,24 @@ class ItemRow(QFrame):
             lay.addWidget(tl, 0, Qt.AlignVCenter)
 
         # 时间/状态（网址直达显示网址）
-        self.time_lbl = QLabel(self.time_text())
+        self.time_lbl = QLabel()
         self.time_lbl.setStyleSheet(f"color:{t['done_text']};font-size:8.5pt;")
-        if item["type"] == "link":
-            self.time_lbl.setToolTip(item.get("url") or "")
+        if shortcut:
+            self.time_lbl.setToolTip(target)
         lay.addWidget(self.time_lbl, 0, Qt.AlignVCenter)
 
-        # 一键直达：网址直达 → 打开网站；其余 → 打开工作目录
-        if item["type"] == "link":
-            btn = QLabel("🌐")
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.setToolTip(tr("打开网址"))
-            btn.mousePressEvent = lambda e: win.app.open_link(self.item)
+        if item["type"] == "program":
+            btn = LaunchButton(t["accent"], target)
+            btn.clicked.connect(lambda: self.win.app.open_program(self.item))
         else:
-            btn = QLabel("📁")
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.setToolTip(tr("打开工作目录"))
-            btn.mousePressEvent = lambda e: win.app.open_folder_flow(self.item)
+            link = item["type"] == "link"
+            btn = QLabel("🌐" if link else "📁")
+            btn.setToolTip(tr("打开网址") if link else tr("打开工作目录"))
+            btn.mousePressEvent = self._open_target
+        btn.setCursor(Qt.PointingHandCursor)
         lay.addWidget(btn, 0, Qt.AlignVCenter)
 
-        self._apply_hover(False)
-        if win.highlight_id == item["id"]:
-            self.setStyleSheet(
-                f"#ItemRow{{background-color:{theme_mod.rgba(t['accent'],70)};"
-                f"border:1px solid {theme_mod.rgba(t['accent'],180)};border-radius:8px;}}")
+        self.refresh_soft()
 
     # ---------------- 状态
     def is_done(self) -> bool:
@@ -170,14 +223,13 @@ class ItemRow(QFrame):
             return False
         return it.get("done", False)
 
-    def is_overdue(self) -> bool:
+    def is_overdue(self, now) -> bool:
         it = self.item
-        now = core.now()
         if it["type"] == "todo" and not it.get("done") and it.get("deadline"):
             d = core.parse_dt(it["deadline"])
             return bool(d and d < now)
         if it["type"] == "recur":
-            pend = core.pending_instance(it)
+            pend = core.pending_instance(it, now)
             if pend:
                 p = core.parse_dt(pend)
                 # 当期提醒时间已过且距下次提醒之前都算逾期未完成
@@ -198,20 +250,19 @@ class ItemRow(QFrame):
             if not u:
                 return ""
             return u if len(u) <= 22 else u[:22] + "…"
+        if it["type"] == "program":
+            return os.path.splitext(it.get("program_path") or "")[1].upper().lstrip(".")
         return ""
 
-    def refresh_soft(self):
+    def refresh_soft(self, now=None):
         """就地更新随时间变化的显示（完成状态、逾期、时间文案），不重建控件。
         字体/颜色仅在实际变化时设置（避免每 tick 重建 QFont 与样式重算）。"""
         done = self.is_done()
-        overdue = self.is_overdue()
+        overdue = self.is_overdue(now or core.now())
         t = self.t
         if done != getattr(self, "_soft_done", None):
             self._soft_done = done
-            f = getattr(self, "_soft_font", None)
-            if f is None:
-                f = QFont()
-                self._soft_font = f
+            f = QFont()
             f.setStrikeOut(done)
             self.title_lbl.setFont(f)
         color = t["high"] if overdue else (t["done_text"] if done else t["text"])
@@ -251,35 +302,51 @@ class ItemRow(QFrame):
     def mouseDoubleClickEvent(self, e):
         self.win.app.show_detail(self.item)
 
+    def _open_target(self, event):
+        if event.button() == Qt.LeftButton:
+            if self.item["type"] == "link":
+                self.win.app.open_link(self.item)
+            else:
+                self.win.app.open_folder_flow(self.item)
+
+    def contextMenuEvent(self, e):
+        self.win.clear_highlight()
+        self.win.app.item_context_menu(self.item, e.globalPos())
+
     def mousePressEvent(self, e):
-        if e.button() == Qt.RightButton:
-            self.win.highlight_id = None
-            self.win.app.item_context_menu(self.item, QCursor.pos())
-        elif e.button() == Qt.LeftButton and self.win.highlight_id == self.item["id"]:
-            self.win.highlight_id = None
-            self.win.refresh()
+        if e.button() == Qt.LeftButton and self.win.highlight_id == self.item["id"]:
+            self.win.clear_highlight()
 
 
 # ---------------------------------------------------------------- 分组标题
 class GroupHeader(QFrame):
-    def __init__(self, win, title: str, key: str):
-        super().__init__()
+    def __init__(self, win, title: str, key: str, parent_key=None):
+        super().__init__(objectName="GroupHeader")
+        self.setAttribute(Qt.WA_Hover)
         self.win, self.key = win, key
+        self.parent_key = parent_key
+        self.container = QWidget()
+        self.container.setProperty("group_key", key)
         self.setCursor(Qt.PointingHandCursor)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(4, 3, 4, 3)
-        self.arrow = QLabel()
-        self.arrow.setFixedWidth(14)
-        lay.addWidget(self.arrow)
+        lay.setContentsMargins(24, 3, 4, 3)
         self.title = QLabel(title)
         self.title.setStyleSheet("font-weight:bold;")
         lay.addWidget(self.title)
         lay.addStretch()
-        self.refresh_arrow()
 
-    def refresh_arrow(self):
-        expanded = self.win.expanded.get(self.key, False)
-        self.arrow.setText("▼" if expanded else "▶")
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        # 固定尺寸的矢量箭头，避免 Windows 把收起符号替换成彩色表情。
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(self.win.t["text"]))
+        painter.translate(11, self.height() // 2)
+        if self.win.is_group_open(self.key):
+            painter.rotate(90)
+        painter.drawPolygon(QPolygon([QPoint(-3, -5), QPoint(4, 0), QPoint(-3, 5)]))
+        painter.end()
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
@@ -287,13 +354,32 @@ class GroupHeader(QFrame):
             # 避免全量重建导致的窗口闪烁（“幽灵窗口”）
             self.win.toggle_group(self.key)
 
+    def contextMenuEvent(self, event):
+        self.win.show_group_menu(event.globalPos(), self.key)
+
+
+def visible_geometry(rect, areas):
+    """按窗口与工作区的重合面积选屏。拔掉副屏时回到主屏，保留有效的负坐标。"""
+    def overlap(area):
+        part = area.intersected(rect)
+        return part.width() * part.height()
+
+    area = max(areas, key=overlap)
+    w, h = min(rect.width(), area.width()), min(rect.height(), area.height())
+    x = max(area.left(), min(rect.x(), area.right() + 1 - w))
+    y = max(area.top(), min(rect.y(), area.bottom() + 1 - h))
+    return QRect(x, y, w, h)
+
 
 # ---------------------------------------------------------------- 悬浮主窗
 class FloatWindow(_EdgeResizableMixin, QWidget):
     def __init__(self, app):
         super().__init__()
+        # 紧凑模式的圆角处理可能通过 winId() 创建原生窗口，必须先启用透明合成。
+        self.setAttribute(Qt.WA_TranslucentBackground)
         self.app = app
         self.t = app.config.get("theme")
+        self._row_colors = self._row_palette()
         self.expanded: dict[str, bool] = {}
         saved_exp = app.config.get("window", "expanded", default={})
         if isinstance(saved_exp, dict):
@@ -309,13 +395,32 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         self._compact_pressed = False
         self._compact_moved = False
         self._rows: list[ItemRow] = []
+        self._chips: list[ReminderChip] = []
+        self._list_dirty = True
         self._group_headers: dict[str, GroupHeader] = {}  # key → 组头（展开/收起就地切换用）
+        self._query = ""
+        self._search_groups = {}
+        self._before_search = 0
+        self._pending_scroll = None
+        self._sticky_key = None
+        self._header_offsets = []
+        self._header_keys = []
+        self._layout_timer = QTimer(self, singleShot=True, interval=0,
+                                    timeout=self._index_headers)
+        self._fit_timer = QTimer(self, singleShot=True, interval=0,
+                                 timeout=self._fit_height_async)
         self._user_resized = False     # 用户手动缩放过窗口高度后，展开/收起不再重算高度
         self._pre_compact_h = None     # 进入紧凑模式前的高度（退出时恢复，不覆盖用户调整）
         self.setWindowTitle(core.APP_NAME)
         self.setMinimumWidth(240)
         self._build_shell()
+        self._apply_compact_style()
         self.apply_window_state()
+        app_qt = QGuiApplication.instance()
+        for screen in app_qt.screens():
+            self._watch_screen(screen)
+        app_qt.screenAdded.connect(self._watch_screen)
+        app_qt.screenRemoved.connect(self._restore_visible_area)
         self.refresh()
         self.apply_diy_bg((self.app.config.get("theme") or {}).get("diy_bg"))
 
@@ -338,10 +443,10 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         self.btn_huo.setToolTip(tr("快速记录工作 / 登记以往工作"))
         self.btn_huo.clicked.connect(lambda: self.app.quick_record_menu())
         hl.addWidget(self.btn_huo)
-        self.search = QLineEdit(placeholderText=tr("🔍 搜索…"))
+        self.search = SearchEdit()
         self._search_timer = QTimer(self, singleShot=True, interval=150,
-                                    timeout=self.refresh)
-        self.search.textChanged.connect(lambda _: self._search_timer.start())
+                                    timeout=self._apply_search)
+        self.search.textChanged.connect(self._search_changed)
         hl.addWidget(self.search, 1)
         self.btn_min = CompactIconButton(objectName="CompactButton", fixedWidth=30,
                                          text=self.t.get("text", "#e8e8f0"))
@@ -367,12 +472,15 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         self.reminder_panel.setProperty("group_key", "reminder")
         self.main_lay.insertWidget(1, self.reminder_panel)
 
-        # 内容区：按 年→月 分组平铺；内容超高时滚动查看（滚轮，无滚动条）
+        # 滚动区域与右侧缩放边缘之间保留主面板的 8px 留白。
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        bar = self.scroll.verticalScrollBar()
+        bar.setObjectName("ProjectScrollBar")
+        bar.setAccessibleName(tr("滚动项目列表"))
         self.scroll.viewport().setAutoFillBackground(False)
         self.content = BgFrame()
         self.content_lay = QVBoxLayout(self.content)
@@ -380,6 +488,18 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         self.content_lay.setSpacing(3)
         self.scroll.setWidget(self.content)
         self.main_lay.addWidget(self.scroll, 1)
+        self.sticky = QPushButton(self.scroll.viewport(), objectName="StickyGroup")
+        self.sticky.setCursor(Qt.PointingHandCursor)
+        self.sticky.setFocusPolicy(Qt.NoFocus)
+        self.sticky.clicked.connect(lambda: self.toggle_group(self._sticky_key))
+        self.sticky.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.sticky.customContextMenuRequested.connect(
+            lambda pos: self.show_group_menu(self.sticky.mapToGlobal(pos), self._sticky_key))
+        self.sticky.hide()
+        bar.valueChanged.connect(self._update_sticky)
+        bar.rangeChanged.connect(self._schedule_index)
+        self.content.installEventFilter(self)
+        self.scroll.viewport().installEventFilter(self)
 
         # 边缘缩放：面板/头部/时钟区/紧凑条都跟踪鼠标并安装事件过滤器
         self.panel.setMouseTracking(True)
@@ -390,39 +510,24 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         self.search.installEventFilter(self)
 
         # 底部时钟区（独立区域，可在设置中关闭；含下班倒计时）
-        self._show_clock = bool(self.app.config.get(
-            "window", "show_clock", default=True))
-        self._offwork_on = bool(self.app.config.get(
-            "offwork", "enabled", default=False))
         self.clock_panel = BgFrame(objectName="FrostedPanel")
         cp_lay = QVBoxLayout(self.clock_panel)
         cp_lay.setContentsMargins(10, 6, 10, 8)
         cp_lay.setSpacing(0)
         self.clock_time_lbl = QLabel(alignment=Qt.AlignCenter)
-        self.clock_time_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        self.clock_time_lbl.setStyleSheet(
-            f"font-size:22pt;font-weight:bold;color:{self.t['text']};letter-spacing:2px;")
         self.clock_date_lbl = QLabel(alignment=Qt.AlignCenter)
-        self.clock_date_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        self.clock_date_lbl.setStyleSheet(
-            f"font-size:9pt;color:{self.t['done_text']};")
         self.clock_off_lbl = QLabel(alignment=Qt.AlignCenter)
-        self.clock_off_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        self.clock_off_lbl.setStyleSheet(
-            f"font-size:10pt;font-weight:bold;color:{self.t['text']};")
-        cp_lay.addWidget(self.clock_time_lbl)
-        cp_lay.addWidget(self.clock_date_lbl)
-        cp_lay.addWidget(self.clock_off_lbl)
-        self.clock_time_lbl.setVisible(self._show_clock)
-        self.clock_date_lbl.setVisible(self._show_clock)
-        self.clock_off_lbl.setVisible(self._offwork_on)
-        self.clock_panel.setVisible(self._show_clock or self._offwork_on)
+        for label in (self.clock_time_lbl, self.clock_date_lbl, self.clock_off_lbl):
+            label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+            cp_lay.addWidget(label)
+        self._style_clock()
         self.clock_panel.setMouseTracking(True)
         self.clock_panel.installEventFilter(self)
         outer.addWidget(self.clock_panel)
 
         # 紧凑模式条（长按拖拽移动、点击展开、边缘横向缩放）
         self.compact_bar = BgFrame(objectName="FrostedPanel")
+        self.compact_bar.setToolTip(tr("点击展开常规模式；长按拖拽移动；边缘可横向缩放"))
         cl = QHBoxLayout(self.compact_bar)
         cl.setContentsMargins(10, 4, 10, 4)
         self.compact_lbl = QLabel(alignment=Qt.AlignCenter)
@@ -437,21 +542,18 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         self.compact_bar.mouseReleaseEvent = self._compact_release
 
         self._clock_timer = QTimer(self, timeout=self._clock_tick, interval=1000)
-        self._clock_timer.stop()   # 按需启停（_sync_clock_timer）
         self._geo_timer = QTimer(self, singleShot=True, interval=600,
                                  timeout=self.save_geometry)
-        self._update_clock()
-        self._tick()
 
     def _compact_press(self, e):
         if e.button() == Qt.LeftButton:
-            self._move_pos = e.globalPosition().toPoint() - self.pos()
+            self._move_pos = global_point(e) - self.pos()
             self._compact_pressed = True
             self._compact_moved = False
 
     def _compact_move(self, e):
         if self._compact_pressed and e.buttons() & Qt.LeftButton:
-            g = e.globalPosition().toPoint()
+            g = global_point(e)
             if not self._compact_moved and \
                     (g - self.pos() - self._move_pos).manhattanLength() > 5:
                 self._compact_moved = True
@@ -487,10 +589,7 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
             return ""
         if cfg.get("weekdays_only", True) and n.weekday() >= 5:
             return tr("休息日")
-        try:
-            hh, mm = core.parse_hm(str(cfg.get("time", "18:00")), default=(18, 0))
-        except Exception:
-            hh, mm = 18, 0
+        hh, mm = core.parse_hm(cfg.get("time"), default=(18, 0))
         target = n.replace(hour=hh, minute=mm, second=0, microsecond=0)
         if n >= target:
             return tr("已下班")
@@ -527,7 +626,7 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
             return
         show_clock = bool(self.app.config.get("window", "show_clock", default=True))
         off = bool(self.app.config.get("offwork", "enabled", default=False))
-        self.clock_panel.setVisible((show_clock or off) and self.panel.isVisible())
+        self.clock_panel.setVisible(show_clock or off)
         self.clock_time_lbl.setVisible(show_clock)
         self.clock_date_lbl.setVisible(show_clock)
         self.clock_off_lbl.setVisible(off)
@@ -538,18 +637,11 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
     def _sync_clock_timer(self):
         """1s 定时器按需启停：时钟面板可见，或紧凑模式含动态组件（时钟/
         下班倒计时/截止倒计时）时运行；其余场景完全停止，零占用。"""
-        compact = self.app.config.get("window", "compact")
-        if self.isVisible() and compact:
+        need = self.clock_panel.isVisible()
+        if self.isVisible() and self.app.config.get("window", "compact"):
             comps = self.app.config.get("compact_style", default={}) \
                 .get("components") or []
-            need = any(c in ("clock", "offwork", "urgent") for c in comps)
-        else:
-            need = (self.isVisible()
-                    and not compact
-                    and (bool(self.app.config.get("window", "show_clock",
-                                                  default=True))
-                         or bool(self.app.config.get("offwork", "enabled",
-                                                     default=False))))
+            need = any(c in ("clock", "offwork", "urgent", "recent") for c in comps)
         if need and not self._clock_timer.isActive():
             self._clock_timer.start()
         elif not need and self._clock_timer.isActive():
@@ -569,7 +661,20 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         self.refresh(soft=True)
 
     # ---------------- 窗口状态
-    def apply_window_state(self):
+    def _watch_screen(self, screen):
+        screen.availableGeometryChanged.connect(self._restore_visible_area)
+
+    def _restore_visible_area(self, *_):
+        areas = [s.availableGeometry() for s in QGuiApplication.screens()]
+        if not areas:
+            return
+        rect = visible_geometry(self.geometry(), areas)
+        if self.geometry() != rect:
+            self.setGeometry(rect)
+            self.save_geometry()
+        self._fit_timer.start()
+
+    def apply_window_state(self, show=True):
         cfg = self.app.config.get("window")
         flags = Qt.FramelessWindowHint | Qt.Tool
         if cfg.get("topmost"):
@@ -577,7 +682,6 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         else:
             flags |= Qt.WindowStaysOnBottomHint   # 贴在桌面层
         self.setWindowFlags(flags)
-        self.setAttribute(Qt.WA_TranslucentBackground)
         self._user_resized = bool(cfg.get("user_resized"))
         w = cfg.get("w") or 330
         x, y = cfg.get("x"), cfg.get("y")
@@ -590,44 +694,60 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
             scr = self.screen().availableGeometry()
             self.setGeometry(scr.right() - w - 40, scr.top() + 60, w, 420)
         self.set_compact(cfg.get("compact", False), save=False)
+        self._restore_visible_area()
         set_click_through(self, cfg.get("click_through", False))
-        self.show()
+        if show:
+            self.show()
         if cfg.get("topmost"):
             set_window_z_order(self, True)   # 强制置顶 Z 序
-            unembed_from_desktop(self)       # 解除桌面嵌入，还原为普通顶层窗口
         self.save_geometry()                 # 持久化位置，供崩溃重建后恢复
 
     def save_geometry(self):
         if self.app.config.get("window", "compact"):
             return
-        self.app.config.data.setdefault("window", {}).update(
-            x=self.x(), y=self.y(), w=self.width(),
-            h=self.height(), user_resized=self._user_resized)
+        window = self.app.config.data.setdefault("window", {})
+        geometry = dict(x=self.x(), y=self.y(), w=self.width(),
+                        h=self.height(), user_resized=self._user_resized)
+        if all(window.get(k) == v for k, v in geometry.items()):
+            return
+        window.update(geometry)
         self.app.config.save()
 
-    def refresh_theme(self):
-        self.t = self.app.config.get("theme")
-        self.setStyleSheet(theme_mod.build_qss(self.t))
-        self.btn_min._line = self.t.get("text", "#e8e8f0")   # 紧凑按钮线条色随主题刷新
-        self.btn_min.update()
+    def _row_palette(self):
+        return tuple(self.t.get(k) for k in
+                     ("text", "done_text", "high", "mid", "low", "accent", "hover"))
+
+    def _style_clock(self):
         self.clock_time_lbl.setStyleSheet(
             f"font-size:22pt;font-weight:bold;color:{self.t['text']};letter-spacing:2px;")
         self.clock_date_lbl.setStyleSheet(
             f"font-size:9pt;color:{self.t['done_text']};")
         self.clock_off_lbl.setStyleSheet(
             f"font-size:10pt;font-weight:bold;color:{self.t['text']};")
-        apply_frosted(self, self.t)
-        apply_window_corners(self, self.t)
+
+    def refresh_theme(self):
+        previous = self.t
+        self.t = self.app.config.get("theme")
+        palette = self._row_palette()
+        rebuild = previous is not self.t or self._row_colors != palette
+        self._row_colors = palette
+        self.btn_min._line = self.t.get("text", "#e8e8f0")   # 紧凑按钮线条色随主题刷新
+        self.btn_min.update()
+        self._style_clock()
+        self._apply_corners()
         self.apply_diy_bg((self.app.config.get("theme") or {}).get("diy_bg"))
-        if hasattr(self, "compact_bar"):
-            self._apply_compact_style()
-            if self.app.config.get("window", "compact"):
-                self._update_compact_text()
-        self.refresh()
+        self._apply_compact_style()
+        if self.app.config.get("window", "compact"):
+            self._update_compact_text()
+            self._sync_clock_timer()
+        # 字号、透明度和圆角不改变事项结构；保留滚动位置和现有控件。
+        if rebuild:
+            self.refresh(fit=False)
+        self._fit_timer.start()
 
     def showEvent(self, e):
         super().showEvent(e)
-        apply_frosted(self, self.t)
+        self._apply_corners()
         self._sync_clock_timer()
 
     def hideEvent(self, e):
@@ -646,34 +766,21 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         cfg = cfg or {}
         enabled = bool(cfg.get("enabled"))
         comps = (cfg.get("components") or {}) if enabled else {}
-        radius = self.t.get("radius", 12)
-        targets = [("panel", self.panel), ("header", self.header),
-                   ("reminder", self.reminder_panel),
-                   ("clock", self.clock_panel)]   # compact 由 _apply_compact_style 管理
-        for key, w in targets:
-            c = (comps.get(key) or {}) if enabled else {}
-            color = c.get("color") or ""
-            image = c.get("image") or ""
-            alpha = int(c.get("alpha", 100))
-            if isinstance(w, BgFrame):
-                if enabled:
-                    w.set_bg_radius(radius)
-                    w.set_bg(color, image, alpha)
-                else:
-                    w.set_bg("", "", 100)
-            elif enabled and color:
-                w.setStyleSheet(f"background-color:{color};border-radius:{radius}px;")
-            elif enabled and image:
-                w.setStyleSheet(f"background-image:url({image});border-radius:{radius}px;")
-            else:
-                w.setStyleSheet("")
-        self.update()
+        for key, panel in (("panel", self.panel), ("header", self.header),
+                           ("reminder", self.reminder_panel), ("clock", self.clock_panel)):
+            c = comps.get(key) or {}
+            panel.set_panel_theme(self.t)
+            panel.set_bg(c.get("color"), c.get("image"), c.get("alpha", 100))
+
+    def _apply_corners(self):
+        compact = self.app.config.get("window", "compact")
+        apply_window_corners(self, self.app.config.get("compact_style") if compact else self.t)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        apply_window_corners(self, self.t)   # 更新圆角裁剪区域，避免扩展后被裁剪
+        self._apply_corners()
         if self.app.config.get("window", "compact"):
-            QTimer.singleShot(0, self._fit_height)  # 横向缩放后重新换行并校正高度
+            self._fit_timer.start()  # 横向缩放后重新换行并校正高度
         self._geo_timer.start()          # 防抖保存尺寸
 
     def _on_resize_end(self, start_geo):
@@ -683,17 +790,20 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         self.save_geometry()
 
     def eventFilter(self, obj, ev):
+        if obj in (self.content, self.scroll.viewport()) and ev.type() in (
+                QEvent.Resize, QEvent.LayoutRequest, QEvent.Show):
+            self._schedule_index()
         if obj is self.search:
             # 空搜索框兼作拖拽手柄：按住移动=拖窗，轻点=聚焦输入
             typ = ev.type()
             if typ == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
                 if not self.app.config.get("window", "locked") \
                         and self.search.text() == "":
-                    self._search_drag = ev.globalPosition().toPoint() - self.pos()
+                    self._search_drag = global_point(ev) - self.pos()
                     return True
             elif typ == QEvent.MouseMove and self._search_drag is not None \
                     and ev.buttons() & Qt.LeftButton:
-                self.move(ev.globalPosition().toPoint() - self._search_drag)
+                self.move(global_point(ev) - self._search_drag)
                 return True
             elif typ == QEvent.MouseButtonRelease and ev.button() == Qt.LeftButton \
                     and self._search_drag is not None:
@@ -711,26 +821,32 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
 
     # ---------------- 紧凑模式
     def set_compact(self, on: bool, save=True):
-        if save:
+        was_compact = not self.compact_bar.isHidden()
+        if save and self.app.config.get("window", "compact") != on:
             self.app.config.set("window", "compact", on)
         self.panel.setVisible(not on)
         self.compact_bar.setVisible(on)
         if on:
-            self._pre_compact_h = self.height()  # 记录进入紧凑前的高度
+            if not was_compact:
+                self._pre_compact_h = self.height()
             self._update_compact_text()
             self.setFixedHeight(self.compact_bar.sizeHint().height() + 4)
-            self.resize(self.width(), self.compact_bar.sizeHint().height() + 4)
+            self._fit_timer.start()
         else:
             self.setMinimumHeight(160)
             self.setMaximumHeight(16777215)
             # 退出紧凑模式：恢复进入前的高度（不再固定 420 覆盖用户调整）
-            h = self._pre_compact_h if self._pre_compact_h else None
+            h = self._pre_compact_h
             self._pre_compact_h = None
             if h:
                 self.resize(self.width(), max(h, 160))
-            self.refresh(fit=False)   # 展开时构建内容，不重算高度
+            if was_compact:
+                # 收起时保留原列表。仅在启动即紧凑、数据或配色变化后重建。
+                self.refresh(soft=not self._list_dirty, fit=False)
+                self._restore_visible_area()
+                self._schedule_index()
         self._refresh_clock_panel_visibility()
-        apply_window_corners(self, self.t)
+        self._apply_corners()
 
     def _fmt_remain(self, dl) -> str:
         """截止倒计时剩余时间文案。"""
@@ -764,15 +880,11 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
                     parts.append(t)
             elif c in ("urgent", "recent"):
                 # 最近事项倒计时（recent 为旧配置兼容，已合并至此）
-                item = self._most_urgent()
+                item, dl = self._most_urgent()
                 if item:
-                    dl = core.parse_dt(item.get("deadline"))
-                    if dl is None and item.get("type") == "recur":
-                        dl = core.parse_dt(core.pending_instance(item))
-                    if dl:
-                        parts.append(tr("「{t}」剩{r}")
-                                     .replace("{t}", item["title"])
-                                     .replace("{r}", self._fmt_remain(dl)))
+                    parts.append(tr("「{t}」剩{r}")
+                                 .replace("{t}", item["title"])
+                                 .replace("{r}", self._fmt_remain(dl)))
         return parts
 
     def _apply_compact_style(self):
@@ -787,7 +899,15 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         fam = cfg.get("font_family") or th.get("font_family", "")
         if fam:
             ss.append(f"font-family:'{fam}';")
-        self.compact_lbl.setStyleSheet("".join(ss))
+        style = "".join(ss)
+        if self.compact_lbl.styleSheet() != style:
+            self.compact_lbl.setStyleSheet(style)
+        self.compact_bar.set_panel_theme({
+            **th, "radius": cfg.get("radius", th.get("radius", 12)),
+            "bg_alpha": cfg.get("bg_alpha", th.get("bg_alpha", 208)),
+        })
+        if self.isVisible() and self.app.config.get("window", "compact"):
+            self._apply_corners()
         # 紧凑条背景：DIY 背景（主题内嵌 compact 组件）> 紧凑主题 bg > 桌面主题 QSS
         db = cfg.get("diy_bg") or {}
         if db.get("enabled"):
@@ -806,39 +926,42 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         if text != getattr(self, "_last_compact_text", None):
             self._last_compact_text = text
             self.compact_lbl.setText(text)
-            self._apply_compact_style()
-            QTimer.singleShot(0, self._fit_height)   # 换行后校正高度
-        self.compact_bar.setToolTip(tr("点击展开常规模式；长按拖拽移动；边缘可横向缩放"))
+            self._fit_timer.start()
 
     def _most_urgent(self):
         now = core.now()
         best, best_key = None, None
         for it in self.app.store.items:
-            if it["type"] == "todo" and not it.get("done") and it.get("deadline"):
-                d = core.parse_dt(it["deadline"])
-                if d and (best_key is None or d < best_key):
-                    best, best_key = it, d
-            elif it["type"] == "recur":
-                pend = core.pending_instance(it)
-                if pend:
-                    p = core.parse_dt(pend)
-                    if p and (best_key is None or p < best_key):
-                        best, best_key = it, p
-            elif it["type"] == "remind" and not it.get("done") and it.get("remind_time"):
-                p = core.parse_dt(it["remind_time"])
-                if p and (best_key is None or p < best_key):
-                    best, best_key = it, p
-        return best
+            if it["type"] == "recur":
+                when = core.pending_instance(it, now)
+            elif it["type"] in ("todo", "remind") and not it.get("done"):
+                when = it.get("deadline" if it["type"] == "todo" else "remind_time")
+            else:
+                continue
+            dt = core.parse_dt(when)
+            if dt and (best_key is None or dt < best_key):
+                best, best_key = it, dt
+        return best, best_key
 
     # ---------------- 内容构建
+    def clear_highlight(self):
+        if self.highlight_id is not None:
+            self.highlight_id = None
+            self.refresh(soft=True)
+
     def refresh(self, soft=False, fit=True):
         if self.app.config.get("window", "compact"):
+            if not soft:
+                self._list_dirty = True
             self._update_compact_text()
             return
 
         if soft:
+            now = core.now()
             for r in self._rows:
-                r.refresh_soft()
+                r.refresh_soft(now)
+            for chip in self._chips:
+                chip.refresh_soft(now)
             return
 
         # 全量重建期间禁用重绘：消除“幽灵窗口”（重建中间态闪烁），
@@ -846,13 +969,14 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         self.setUpdatesEnabled(False)
         try:
             self._do_rebuild()
+            self._list_dirty = False
         finally:
             self.setUpdatesEnabled(True)
             self.update()
         if fit:
             # 布局要等事件循环一轮后才收敛（sizeHint 才准确），
             # 延迟适配高度，且 resize 在抑制重绘期间完成，一次绘制最终尺寸
-            QTimer.singleShot(0, self._fit_height_async)
+            self._fit_timer.start()
 
     def _fit_height_async(self):
         if not self.isVisible():
@@ -860,113 +984,80 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         self.setUpdatesEnabled(False)
         try:
             self._fit_height()
-            apply_window_corners(self, self.t)
+            self._apply_corners()
         finally:
             self.setUpdatesEnabled(True)
             self.update()
 
     def _do_rebuild(self):
-        # 清空
+        # 数据变化时重建。搜索、滚动和收展只更新已有控件。
+        self._drag_row = self._indicator = None
         self._rows = []
-        self.expanded = {k: v for k, v in self.expanded.items()
-                         if k.startswith(("y", "m")) or k in ("recur", "link")}
+        self._group_headers.clear()
+        self._clear_sticky()
         while self.content_lay.count():
-            w = self.content_lay.takeAt(0)
-            if w.widget():
-                w.widget().deleteLater()
+            w = self.content_lay.takeAt(0).widget()
+            if w is not None:
+                w.hide()
+                w.deleteLater()
 
-        kw = self.search.text().strip().lower()
-
-        def match(it):
-            if kw and kw not in it["title"].lower() and \
-                    not any(kw in tg.lower() for tg in it.get("tags", [])):
-                return False
-            return True
-
-        # 循环任务独立区 + 其余按创建时间收纳：年 → 月 → 当月任务
         months: dict[int, dict[int, list]] = {}
-        recurs = []
-        reminds = []
-        links = []
+        recurs, reminds, links, programs = [], [], [], []
         for it in self.app.store.items:
-            if not match(it):
-                continue
             if it["type"] == "recur":
                 recurs.append(it)
-                continue
-            if it["type"] == "remind":
+            elif it["type"] == "remind":
                 reminds.append(it)
-                continue
-            if it["type"] == "link":
+            elif it["type"] == "link":
                 links.append(it)
-                continue
-            cd = core.parse_dt(it.get("created"))
-            d = cd.date() if cd else date.today()
-            months.setdefault(d.year, {}).setdefault(d.month, []).append(it)
+            elif it["type"] == "program":
+                programs.append(it)
+            else:
+                cd = core.parse_dt(it.get("created"))
+                d = cd.date() if cd else date.today()
+                months.setdefault(d.year, {}).setdefault(d.month, []).append(it)
 
-        # 横向提醒栏（独立区域）
         self._rebuild_reminder_bar(reminds)
-
-        # ------- 空状态引导
-        if not months and not recurs and not reminds and not links:
-            hint_lbl = QLabel(tr("✨ 暂无事项\n\n点击上方「⚡ 来活了」快速记录工作或添加循环任务"))
-            hint_lbl.setAlignment(Qt.AlignCenter)
-            hint_lbl.setWordWrap(True)
-            hint_lbl.setStyleSheet(
-                f"color:{self.t['done_text']};padding:18px 8px;")
-            self.content_lay.addWidget(hint_lbl)
-
-        # ------- 年 → 月 → 任务
-        today = date.today()
-        self._group_headers = {}
-        for year in sorted(months.keys(), reverse=True):
+        self._hint = QLabel(alignment=Qt.AlignCenter, wordWrap=True)
+        self._hint.setStyleSheet(f"color:{self.t['done_text']};padding:18px 8px;")
+        self.content_lay.addWidget(self._hint)
+        for year in sorted(months, reverse=True):
             ykey = f"y{year}"
-            y_open = self.expanded.get(ykey, True)
-            self.expanded[ykey] = y_open
-            yheader = GroupHeader(self, tr("{y}年").replace("{y}", str(year)), ykey)
-            self._group_headers[ykey] = yheader
-            self.content_lay.addWidget(yheader)
-            ycont = QWidget()
-            ylay = QVBoxLayout(ycont)
-            ylay.setContentsMargins(10, 0, 0, 2)
-            ylay.setSpacing(1)
-            for month in sorted(months[year].keys(), reverse=True):
-                mkey = f"m{year}_{month:02d}"
-                m_open = self.expanded.get(mkey, True)
-                self.expanded[mkey] = m_open
-                mitems = months[year][month]
-                mheader = GroupHeader(self, tr("{m}月").replace("{m}", str(month)), mkey)
-                self._group_headers[mkey] = mheader
-                ylay.addWidget(mheader)
-                mcont = QWidget()
-                mlay = QVBoxLayout(mcont)
-                mlay.setContentsMargins(6, 0, 0, 2)
-                mlay.setSpacing(1)
-                for it in self._sorted_items(mitems, False):
-                    row = ItemRow(self, it, mkey)
-                    self._rows.append(row)
-                    mlay.addWidget(row)
-                mcont.setProperty("group_key", mkey)
-                ylay.addWidget(mcont)
-                mcont.setVisible(m_open)
-            ycont.setProperty("group_key", ykey)
-            self.content_lay.addWidget(ycont)
-            ycont.setVisible(y_open)
-
-        # ------- 循环任务独立区
+            ylay = self._add_group(self.content_lay, ykey, tr("{y}年").format(y=year))
+            for month in sorted(months[year], reverse=True):
+                key = f"m{year}_{month:02d}"
+                lay = self._add_group(ylay, key, tr("{m}月").format(m=month), ykey)
+                self._add_rows(lay, key, self._sorted_items(months[year][month], False))
         if recurs:
-            self._add_recur_section(recurs)
-
-        # ------- 网址直达独立区
+            self._add_section("recur", tr("🔁 循环任务"), recurs)
         if links:
-            self._add_link_section(links)
-
+            self._add_section("link", tr("🔗 网址直达"), links)
+        if programs:
+            self._add_section("program", tr("程序直达"), programs)
         self.content_lay.addStretch()
-        # 平铺：窗口高度随内容自适应（无滚动条）；布局生效后再校正一次，
-        # 因为新控件要等事件循环处理后 sizeHint 才准确
-        self.content_lay.activate()
-        apply_window_corners(self, self.t)
-        self._refresh_clock_panel_visibility()
+        self._apply_search(rebuilt=True)
+        self._apply_corners()
+
+    def _add_group(self, layout, key, title, parent_key=None):
+        self.expanded.setdefault(key, True)
+        header = GroupHeader(self, title, key, parent_key)
+        self._group_headers[key] = header
+        layout.addWidget(header)
+        layout.addWidget(header.container)
+        inner = QVBoxLayout(header.container)
+        inner.setContentsMargins(6 if parent_key else 10, 0, 0, 2)
+        inner.setSpacing(1)
+        return inner
+
+    def _add_rows(self, layout, key, items):
+        for it in items:
+            row = ItemRow(self, it, key)
+            self._rows.append(row)
+            layout.addWidget(row)
+
+    def _add_section(self, key, title, items):
+        layout = self._add_group(self.content_lay, key, title)
+        self._add_rows(layout, key, self._manual_sorted(self._sorted_items(items, key == "recur")))
 
     def _rebuild_reminder_bar(self, reminds):
         """重建提醒区：未完成的提醒显示；已手动拖拽排序的按 order 在前，
@@ -976,13 +1067,129 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
             if w.widget():
                 w.widget().deleteLater()
         active = [r for r in reminds if not r.get("done")]
-        rest = [r for r in active if not (r.get("order") or 0) > 0]
-        rest.sort(key=lambda r: core.parse_dt(r.get("remind_time")) or core.now())
-        ordered = [r for r in active if (r.get("order") or 0) > 0]
-        ordered.sort(key=lambda r: r.get("order", 0))
-        for it in ordered + rest:
-            self.reminder_lay.addWidget(ReminderChip(self, it))
-        self.reminder_panel.setVisible(bool(active) and self.panel.isVisible())
+        active.sort(key=lambda r: core.parse_dt(r.get("remind_time")) or core.now())
+        self._chips = [ReminderChip(self, it) for it in self._manual_sorted(active)]
+        for chip in self._chips:
+            self.reminder_lay.addWidget(chip)
+
+    # ---------------- 搜索
+    def _search_changed(self, text):
+        if text.strip():
+            self._search_timer.start()
+        else:
+            self._search_timer.stop()
+            self._apply_search()
+
+    def _apply_search(self, *, rebuilt=False):
+        query = self.search.text().strip().casefold()
+        if query != self._query:
+            if not self._query:
+                self._before_search = self.scroll.verticalScrollBar().value()
+            self._pending_scroll = 0 if query else self._before_search
+            self._search_groups.clear()
+            self._query = query
+        elif not rebuilt:
+            return
+
+        def matches(item):
+            return (not query or query in item["title"].casefold()
+                    or any(query in tag.casefold() for tag in item.get("tags", [])))
+
+        matched = set()
+        for row in self._rows:
+            visible = matches(row.item)
+            row.setVisible(visible)
+            if visible:
+                matched.add(row.group_key)
+        for key in list(matched):
+            parent = self._group_headers[key].parent_key
+            if parent:
+                matched.add(parent)
+        for key, header in self._group_headers.items():
+            header.setVisible(key in matched)
+            self._show_group(key)
+
+        has_reminders = False
+        for chip in self._chips:
+            visible = matches(chip.item)
+            chip.setVisible(visible)
+            has_reminders |= visible
+        self.reminder_panel.setVisible(has_reminders)
+        self._hint.setText(tr("没有匹配的事项") if query else
+                           tr("✨ 暂无事项\n\n点击上方「⚡ 来活了」快速记录工作或添加循环任务"))
+        self._hint.setVisible(not matched and not has_reminders)
+        self.content_lay.activate()
+        self._schedule_index()
+        if not rebuilt:
+            self._fit_timer.start()
+
+    # ---------------- 滚动分栏
+    def _clear_sticky(self):
+        self._header_keys.clear()
+        self._header_offsets.clear()
+        self._sticky_key = None
+        self.sticky.hide()
+
+    def _schedule_index(self):
+        # 等布局稳定后合并更新，滚动期间不扫描事项。
+        self._layout_timer.start()
+
+    def _index_headers(self):
+        bar = self.scroll.verticalScrollBar()
+        if self._pending_scroll is not None:
+            bar.setValue(self._pending_scroll)
+            self._pending_scroll = None
+        if not bar.maximum() or not self.scroll.isVisible():
+            self._clear_sticky()
+            return
+        self._header_keys = []
+        self._header_offsets = []
+        for key, header in self._group_headers.items():
+            if header.isVisibleTo(self.content):
+                self._header_keys.append(key)
+                self._header_offsets.append(header.mapTo(self.content, QPoint()).y())
+        self._sticky_key = None
+        self._update_sticky()
+
+    def _update_sticky(self):
+        bar = self.scroll.verticalScrollBar()
+        offset = bar.value()
+        index = bisect_right(self._header_offsets, offset) - 1
+        if offset == 0 or index < 0:
+            self.sticky.hide()
+            self._sticky_key = None
+            return
+        key = self._header_keys[index]
+        header = self._group_headers[key]
+        viewport = self.scroll.viewport()
+        height = header.height()
+        if header.container.isHidden() or viewport.height() < height + 12:
+            self.sticky.hide()
+            self._sticky_key = None
+            return
+        if self._sticky_key != key:
+            title = header.title.text()
+            if header.parent_key:
+                year = self._group_headers[header.parent_key].title.text()
+                title = f"{year}  ›  {title}"
+            self.sticky.setToolTip(tr("收起「{group}」").format(group=title))
+            # 窄窗口优先保留完整年月，避免把区分月份的末尾文字省略掉。
+            font = QFont(header.title.font())
+            text = "▼  " + title
+            width = max(1, viewport.width() - 20)
+            needed = QFontMetrics(font).horizontalAdvance(text)
+            if needed > width:
+                font.setPointSize(max(8, int(font.pointSizeF() * (width - 6) / needed)))
+            self.sticky.setFont(font)
+            self.sticky.setText(QFontMetrics(font).elidedText(text, Qt.ElideMiddle, width))
+            self._sticky_key = key
+        # 下一个组头从下方将旧标题推出，不遮挡新组头。吸顶条不参与内容布局。
+        y = 0
+        if index + 1 < len(self._header_offsets):
+            y = min(0, self._header_offsets[index + 1] - offset - height)
+        self.sticky.setGeometry(0, y, viewport.width(), height)
+        self.sticky.raise_()
+        self.sticky.show()
 
     def _fit_height(self):
         if self.app.config.get("window", "compact"):
@@ -993,18 +1200,21 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
                                    Qt.TextWordWrap, self.compact_lbl.text())
             self.setFixedHeight(max(rect.height() + 8, 24))
             return
-        scr = QGuiApplication.primaryScreen().availableGeometry()
+        scr = self.screen().availableGeometry()
         if self._user_resized:
             # 用户手动调过高度：展开/收起不再重算，仅防止超出屏幕
             if self.height() > max(160, scr.height() - 60):
                 self.resize(self.width(), max(160, scr.height() - 60))
             return
         # 内容超高时窗口最多长到屏幕高度-留边，超出部分在内容区滚动查看
-        need = self.content.sizeHint().height() + 24
-        if self.reminder_panel.isVisible():
-            need += self.reminder_panel.sizeHint().height()
-        if self.clock_panel.isVisible():
-            need += self.clock_panel.sizeHint().height()
+        # 按未出现滚动条时可用的宽度算换行。其余区域按实际布局计入，
+        # 包括搜索栏、提醒栏、时钟、分隔和边框，避免短列表也少露最后一行。
+        self.layout().activate()
+        self.main_lay.activate()
+        body = self.content.heightForWidth(self.scroll.maximumViewportSize().width())
+        if body < 0:
+            body = self.content.sizeHint().height()
+        need = self.height() - self.scroll.viewport().height() + body
         # 修复：内容超高时窗口最高到屏幕外——窗口底部不超出屏幕底部
         # （窗口顶部在屏幕内时，按窗口位置收紧上限）
         limit = max(160, scr.height() - 60)
@@ -1012,49 +1222,75 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
             limit = max(160, min(limit, scr.bottom() - self.y()))
         self.resize(self.width(), min(max(need, 160), limit))
 
-    def toggle_group(self, key: str):
-        """组头展开/收起：就地切换容器可见性，不重建内容、不改变窗口高度、
-        不触发全量重绘（消除每次操作的窗口闪烁“幽灵窗口”）。"""
-        container = self._find_group_container(key)
-        if container is None:
-            self.refresh(fit=False)
+    # ---------------- 分组与菜单
+    def is_group_open(self, key):
+        states = self._search_groups if self._query else self.expanded
+        return states.get(key, True)
+
+    def _show_group(self, key):
+        header = self._group_headers[key]
+        header.container.setVisible(not header.isHidden() and self.is_group_open(key))
+        header.update()
+
+    def toggle_group(self, key: str | None):
+        if key not in self._group_headers:
             return
-        new_state = not container.isVisible()
-        container.setVisible(new_state)
-        self.expanded[key] = new_state
-        # 持久化展开状态：重启后恢复用户的项目栏/循环/网址收展记忆
-        valid = {k: v for k, v in self.expanded.items()
-                 if k.startswith(("y", "m")) or k in ("recur", "link")}
-        self.app.config.set("window", "expanded", valid)
-        header = self._group_headers.get(key)
-        if header is not None:
-            header.refresh_arrow()
+        # 收起吸顶分栏时，让原始标题留在视口内，方便再次展开。
+        if key == self._sticky_key:
+            header = self._group_headers[key]
+            self.scroll.verticalScrollBar().setValue(header.mapTo(self.content, QPoint()).y())
+        # 搜索时临时展开命中分组，不覆盖用户原来的收展记忆。
+        states = self._search_groups if self._query else self.expanded
+        states[key] = not self.is_group_open(key)
+        self._show_group(key)
+        if not self._query:
+            self._save_groups()
+        self._schedule_index()
 
-    def _add_section(self, key: str, title: str, items: list):
-        """通用分组区：循环任务/网址直达（组头 + 容器，就地显隐）。"""
-        open_state = self.expanded.get(key, True)
-        self.expanded[key] = open_state
-        header = GroupHeader(self, title, key)
-        self._group_headers[key] = header
-        self.content_lay.addWidget(header)
-        cont = QWidget()
-        lay = QVBoxLayout(cont)
-        lay.setContentsMargins(10, 0, 0, 2)
-        lay.setSpacing(1)
-        for it in self._manual_sorted(
-                self._sorted_items(items, key == "recur")):
-            row = ItemRow(self, it, key)
-            self._rows.append(row)
-            lay.addWidget(row)
-        cont.setProperty("group_key", key)
-        self.content_lay.addWidget(cont)
-        cont.setVisible(open_state)
+    def _save_groups(self):
+        states = {k: self.expanded[k] for k in self._group_headers}
+        self.app.config.set("window", "expanded", states)
 
-    def _add_recur_section(self, recurs):
-        self._add_section("recur", tr("🔁 循环任务"), recurs)
+    def set_all_groups(self, expanded):
+        """全部操作包括搜索暂时隐藏的分组，更新一次配置，不重建事项。"""
+        if not self._group_headers:
+            return
+        self.setUpdatesEnabled(False)
+        try:
+            for key in self._group_headers:
+                self.expanded[key] = expanded
+                if self._query:
+                    self._search_groups[key] = expanded
+                self._show_group(key)
+            self._save_groups()
+            self._before_search = 0
+            self._pending_scroll = 0
+            self.scroll.verticalScrollBar().setValue(0)
+            self._schedule_index()
+        finally:
+            self.setUpdatesEnabled(True)
 
-    def _add_link_section(self, links):
-        self._add_section("link", tr("🔗 网址直达"), links)
+    def add_group_actions(self, menu):
+        if not menu.isEmpty():
+            menu.addSeparator()
+        for expanded, text in ((False, tr("全部收起")), (True, tr("全部展开"))):
+            action = menu.addAction(text)
+            action.setEnabled(bool(self._group_headers))
+            action.triggered.connect(lambda checked=False, state=expanded: self.set_all_groups(state))
+
+    def contextMenuEvent(self, event):
+        self.show_group_menu(event.globalPos())
+
+    def show_group_menu(self, global_pos, key=None):
+        if self.app.config.get("window", "compact"):
+            return
+        menu = styled_menu(self)
+        if key in self._group_headers:
+            label = tr("收起此分栏") if self.is_group_open(key) else tr("展开此分栏")
+            menu.addAction(label).triggered.connect(lambda: self.toggle_group(key))
+        self.add_group_actions(menu)
+        run_qt(menu, global_pos)
+        menu.deleteLater()
 
     def _manual_sorted(self, items):
         """已手动拖拽排序的按 order 在前，未排序的保持原时间序在后。"""
@@ -1083,6 +1319,7 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
             return
         self._drag_row = row
         self._insert_at = None
+        self._drag_style = row.styleSheet()
         name = row.objectName() or "ItemRow"
         row.setStyleSheet(
             f"#{name}{{background-color:{theme_mod.rgba(self.t['accent'],60)};"
@@ -1096,20 +1333,23 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         if not container:
             return
         lay = self.reminder_lay if key == "reminder" else container.layout()
-        rows = [lay.itemAt(i).widget() for i in range(lay.count())
-                if isinstance(lay.itemAt(i).widget(), (ItemRow, ReminderChip))]
+        rows = self._chips if key == "reminder" else (
+            r for r in self._rows if r.group_key == key)
+        insert_at = 0
+        pos = container.mapFromGlobal(gpos)
+        for r in rows:
+            if not r.isHidden() and pos.y() < r.y() + r.height() // 2:
+                break
+            insert_at += 1
+        if insert_at == self._insert_at:
+            return
         # 指示条
         if self._indicator is None:
             self._indicator = QFrame(fixedHeight=3)
             self._indicator.setStyleSheet(
                 f"background-color:{self.t['accent']};border-radius:1px;")
-        pos = container.mapFromGlobal(gpos)
-        insert_at = len(rows)
-        for i, r in enumerate(rows):
-            if pos.y() < r.y() + r.height() // 2:
-                insert_at = i
-                break
-        self._indicator.setParent(None)
+        else:
+            lay.removeWidget(self._indicator)
         lay.insertWidget(insert_at, self._indicator)
         self._indicator.show()
         self._insert_at = insert_at
@@ -1123,72 +1363,78 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
             self._indicator = None
         if not row:
             return
+        row.setStyleSheet(self._drag_style)
+        dst, self._insert_at = self._insert_at, None
+        if dst is None:
+            return
         key = row.group_key
         container = self._find_group_container(key)
         if not container:
-            self.refresh()
             return
         lay = self.reminder_lay if key == "reminder" else container.layout()
         rows = [lay.itemAt(i).widget() for i in range(lay.count())
                 if isinstance(lay.itemAt(i).widget(), (ItemRow, ReminderChip))]
-        itype = row.item["type"]
-        if itype == "todo":
-            group = [r.item for r in rows
-                     if r.item["type"] == "todo" and not r.item.get("done")]
-        elif itype in ("recur", "link", "remind"):
-            group = [r.item for r in rows if r.item["type"] == itype]
-        else:
-            self.refresh()
+        # 筛选时只重排可见的同类行，隐藏行保留各自的位置。
+        def sortable(r):
+            return r.item["type"] == row.item["type"] and not (
+                r.item["type"] == "todo" and r.item.get("done"))
+
+        group = [r for r in rows if sortable(r)]
+        visible = [r for r in group if not r.isHidden()]
+        if row not in visible:
             return
-        src = group.index(row.item)
-        dst = self._insert_at if self._insert_at is not None else src
-        self._insert_at = None   # 复位，防止下次轻点误用旧值
-        # _insert_at 是布局索引（含非同类行），换算到同类序列
-        dst_idx = 0
-        for i, r in enumerate(rows):
-            if i >= dst:
-                break
-            if r.item["type"] == itype and not (itype == "todo" and r.item.get("done")):
-                dst_idx += 1
-        if src < dst_idx:
-            dst_idx -= 1
-        dst_idx = max(0, min(dst_idx, len(group) - 1))
-        if src != dst_idx:
-            group.insert(dst_idx, group.pop(src))
-            for n, it in enumerate(group):
-                it["order"] = (n + 1) * 10
-            self.app.store.save()
-            core.log.info(f"手动排序({core.type_name(itype)}): {row.item['title']} -> 第{dst_idx + 1}位")
-        self.refresh()
+        src = visible.index(row)
+        target = sum(sortable(r) and not r.isHidden() for r in rows[:dst])
+        if src < target:
+            target -= 1
+        if src == target:
+            return
+        visible.insert(target, visible.pop(src))
+        ordered = iter(visible)
+        result = [r if r.isHidden() else next(ordered) for r in group]
+        old = [r.item.get("order", 0) for r in result]
+        for n, r in enumerate(result, start=1):
+            r.item["order"] = n * 10
+        if not self.app.store.save():
+            for r, previous in zip(result, old):
+                r.item["order"] = previous
+            Toast.show_text(tr("保存失败，原数据未改动。请检查磁盘空间和写入权限后重试。"))
+            return
+
+        # 同组可排序行连续排列。普通拖动只移动一个控件，搜索时保留隐藏行的槽位。
+        tracked = self._chips if key == "reminder" else self._rows
+        start = tracked.index(group[0])
+        tracked[start:start + len(group)] = result
+        offset = rows.index(group[0])
+        if len(group) == len(visible):
+            lay.removeWidget(row)
+            lay.insertWidget(offset + target, row)
+        else:
+            moved = [(i, r) for i, r in enumerate(result) if r is not group[i]]
+            for _, r in moved:
+                lay.removeWidget(r)
+            for i, r in moved:
+                lay.insertWidget(offset + i, r)
+        self._schedule_index()
+        core.log.info(f"手动排序: {row.item['title']} -> 第{target + 1}位")
 
     def _find_group_container(self, key):
         if key == "reminder":
             return self.reminder_panel
-        for i in range(self.content_lay.count()):
-            w = self.content_lay.itemAt(i).widget()
-            if not w:
-                continue
-            if w.property("group_key") == key:
-                return w
-            sub = w.layout()
-            if sub:
-                for j in range(sub.count()):
-                    c = sub.itemAt(j).widget()
-                    if c and c.property("group_key") == key:
-                        return c
-        return None
+        header = self._group_headers.get(key)
+        return header.container if header else None
 
     # ---------------- 窗口拖动（标题栏区域）
     def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton and e.position().y() < 34 \
+        if e.button() == Qt.LeftButton and local_y(e) < 34 \
                 and not self.app.config.get("window", "locked") \
                 and not self.search.hasFocus():
-            self._move_pos = e.globalPosition().toPoint() - self.pos()
+            self._move_pos = global_point(e) - self.pos()
         super().mousePressEvent(e)
 
     def mouseMoveEvent(self, e):
         if self._move_pos is not None and e.buttons() & Qt.LeftButton:
-            self.move(e.globalPosition().toPoint() - self._move_pos)
+            self.move(global_point(e) - self._move_pos)
         super().mouseMoveEvent(e)
 
     def mouseReleaseEvent(self, e):

@@ -1,7 +1,16 @@
 {
-  "tag": "v1.3.0",
-  "name": "ZhaxxxxxxQAQ_Setup_v1.3.0.exe",
-  "url": "https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.3.0/ZhaxxxxxxQAQ_Setup_v1.3.0.exe",
-  "mirror_url": "https://ghfast.top/https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.3.0/ZhaxxxxxxQAQ_Setup_v1.3.0.exe",
-  "body": "v1.3.0：三合一主题系统（桌面+设置栏+紧凑模式一个主题全部同步）；网址直达、拖拽排序、记忆窗口尺寸与展开状态；修复幽灵窗口、提醒不提醒失效等多项问题；安装包与免安装便携版同时提供。"
+  "tag": "v1.4.0",
+  "prerelease": false,
+  "draft": false,
+  "name": "ZhaxxxxxxQAQ_Setup_v1.4.0.exe",
+  "url": "https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0/ZhaxxxxxxQAQ_Setup_v1.4.0.exe",
+  "mirror_url": "https://ghfast.top/https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0/ZhaxxxxxxQAQ_Setup_v1.4.0.exe",
+  "sha256": "af31b41675b99b6b19a70de42dd9d267bb00960789f487d1d7322ebff73a71b1",
+  "win7": {
+    "name": "ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.0.exe",
+    "url": "https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.0.exe",
+    "mirror_url": "https://ghfast.top/https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.0.exe",
+    "sha256": "46bd4c8c623ccb438842e2c24a2921a293e8c7db9087b95654ad788b8f5ab133"
+  },
+  "body": "- 搜索栏支持一键清空，清空后返回原来的列表位置。\n- 新增分栏吸顶和右侧滚动条，右键可收起或展开单个分栏及全部分栏。\n- 支持批量导入已有项目文件夹，预览并绑定原路径。\n- 新增程序直达，可绑定程序或快捷方式，自动显示程序图标并支持自定义。\n- 文件夹设置新增图文帮助，点击问号即可查看操作步骤。\n- 新增常驻桌面选项，按 Win+D 显示桌面时保留挂件。\n- 新增 Windows 7 SP1 64 位兼容版，检查更新时自动匹配版本。\n- 修复了一些bug和兼容性问题。"
 }

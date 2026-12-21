@@ -8,13 +8,13 @@ import os
 from ctypes import wintypes
 
 import theme as theme_mod
-from core import log
 from i18n import tr
 
-from PySide6.QtCore import QEvent, QObject, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import (QColor, QCursor, QGuiApplication, QImage,
+from qt_compat import global_point, local_y, run_qt
+from qt_compat.QtCore import QCoreApplication, QEvent, QObject, QRectF, Qt, QTimer, Signal
+from qt_compat.QtGui import (QColor, QCursor, QGuiApplication, QImage,
                            QKeySequence, QPainter, QPainterPath, QPen, QPixmap)
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame,
+from qt_compat.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame,
                                QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu,
                                QPushButton, QSlider, QVBoxLayout, QWidget)
 
@@ -47,6 +47,7 @@ class BgFrame(QFrame):
         self._bg_image = ""
         self._bg_alpha = 100
         self._bg_radius = 12
+        self._panel_fill = None
         self._bg_cache_key = None
         self._bg_cache_pm = None
 
@@ -72,8 +73,16 @@ class BgFrame(QFrame):
         self._bg_cache_key = None
 
     def set_bg_radius(self, r):
-        self._bg_radius = int(r or 12)
+        self._bg_radius = int(r if r is not None else 12)
         self.update()
+
+    def set_panel_theme(self, t):
+        """主窗面板单独绘制底色与边框，不向数百个子控件传播样式变化。"""
+        self._panel_fill = QColor(t["bg"])
+        self._panel_fill.setAlpha(t.get("bg_alpha", 208))
+        self._panel_border = QColor(t["text"])
+        self._panel_border.setAlpha(30)
+        self.set_bg_radius(t.get("radius", 12))
 
     def paintEvent(self, e):
         if self._bg_image and os.path.exists(self._bg_image) or self._bg_color:
@@ -97,6 +106,15 @@ class BgFrame(QFrame):
                 if c.isValid():
                     c.setAlpha(int(self._bg_alpha / 100.0 * 255))
                     p.fillRect(self.rect(), c)
+            p.end()
+            return
+        if self._panel_fill is not None:
+            p = QPainter(self)
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(QPen(self._panel_border))
+            p.setBrush(self._panel_fill)
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5),
+                              self._bg_radius, self._bg_radius)
             p.end()
             return
         super().paintEvent(e)
@@ -183,38 +201,21 @@ def set_window_z_order(win: QWidget, topmost: bool):
         pass
 
 
-# ---------------------------------------------------------------- Win32 窗口辅助
-_GWL_STYLE = -16
-_WS_CHILD = 0x40000000
-_SWP_NOSIZE, _SWP_NOMOVE, _SWP_NOACTIVATE = 0x0001, 0x0002, 0x0010
+class FolderCombo(QComboBox):
+    """明确标示可下拉的规则和目录选项，避免样式表的箭头显示成方块。"""
+    def __init__(self):
+        super().__init__()
+        self.setStyleSheet("QComboBox::down-arrow { image: none; border: none; }")
 
-_user32_cache = None
-
-
-def _user32():
-    """user32 句柄类函数统一设置 HWND restype（默认 c_int 会截断 64 位句柄）。"""
-    global _user32_cache
-    if _user32_cache is None:
-        u = ctypes.windll.user32
-        for _fn in ("GetAncestor", "SetParent", "GetWindow", "FindWindowW"):
-            getattr(u, _fn).restype = wintypes.HWND
-        _user32_cache = u
-    return _user32_cache
-
-
-def unembed_from_desktop(win: QWidget):
-    """解除桌面嵌入（切回置顶模式时调用）：还原为普通顶层窗口并置顶。"""
-    try:
-        user32 = _user32()
-        hwnd = wintypes.HWND(int(win.winId()))
-        user32.SetParent(hwnd, wintypes.HWND(0))
-        style = user32.GetWindowLongPtrW(hwnd, _GWL_STYLE)
-        if style & _WS_CHILD:
-            user32.SetWindowLongPtrW(hwnd, _GWL_STYLE, style & ~_WS_CHILD)
-        user32.SetWindowPos(hwnd, wintypes.HWND(-1), 0, 0, 0, 0,
-                            _SWP_NOSIZE | _SWP_NOMOVE | _SWP_NOACTIVATE)
-    except Exception:
-        pass
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(QPen(self.palette().text().color(), 2, Qt.SolidLine, Qt.RoundCap))
+        x, y = self.width() - 15, self.height() // 2
+        painter.drawLine(x - 4, y - 2, x, y + 2)
+        painter.drawLine(x, y + 2, x + 4, y - 2)
+        painter.end()
 
 
 # ---------------------------------------------------------------- 矢量图标按钮
@@ -233,10 +234,10 @@ class _VectorButton(QPushButton):
 
 
 class CloseIconButton(_VectorButton):
-    """矢量 ✕ 关闭按钮：白色圆头交叉线（以按钮中心对称）。"""
+    """矢量 ✕，线条颜色跟随按钮样式。"""
 
     def paint_icon(self, p, rect):
-        pen = QPen(QColor(255, 255, 255), max(2, rect.width() // 8))
+        pen = QPen(self.palette().buttonText().color(), max(2, rect.width() // 8))
         pen.setCapStyle(Qt.RoundCap)
         p.setPen(pen)
         cx, cy = rect.center().x(), rect.center().y()
@@ -302,10 +303,10 @@ class _EdgeResizableMixin:
         typ = ev.type()
         if typ == QEvent.MouseMove:
             if getattr(self, "_resize_dir", None):
-                self._do_resize(ev.globalPosition().toPoint())
+                self._do_resize(global_point(ev))
                 return True
             if not (ev.buttons() & Qt.LeftButton):
-                pos = self.mapFromGlobal(ev.globalPosition().toPoint())
+                pos = self.mapFromGlobal(global_point(ev))
                 zone = self._edge_zone(pos)
                 if zone:
                     obj.setCursor(self._RESIZE_CURSORS[zone])
@@ -315,11 +316,11 @@ class _EdgeResizableMixin:
         if typ == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
             if not enabled:
                 return None
-            pos = self.mapFromGlobal(ev.globalPosition().toPoint())
+            pos = self.mapFromGlobal(global_point(ev))
             zone = self._edge_zone(pos)
             if zone:
                 self._resize_dir = zone
-                self._resize_start = (ev.globalPosition().toPoint(),
+                self._resize_start = (global_point(ev),
                                       self.geometry())
                 obj.grabMouse()
                 return True
@@ -385,6 +386,7 @@ class FramelessDialog(_EdgeResizableMixin, QDialog):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         self.panel = BgFrame(objectName="FrostedPanel")
+        self.panel.set_panel_theme(t)
         outer.addWidget(self.panel)
         lay = QVBoxLayout(self.panel)
         lay.setContentsMargins(12, 8, 12, 12)
@@ -484,13 +486,13 @@ class FramelessDialog(_EdgeResizableMixin, QDialog):
 
     # 标题栏拖动
     def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton and e.position().y() < 40:
-            self._drag_pos = e.globalPosition().toPoint() - self.pos()
+        if e.button() == Qt.LeftButton and local_y(e) < 40:
+            self._drag_pos = global_point(e) - self.pos()
         super().mousePressEvent(e)
 
     def mouseMoveEvent(self, e):
         if self._drag_pos is not None and e.buttons() & Qt.LeftButton:
-            self.move(e.globalPosition().toPoint() - self._drag_pos)
+            self.move(global_point(e) - self._drag_pos)
         super().mouseMoveEvent(e)
 
     def mouseReleaseEvent(self, e):
@@ -528,6 +530,9 @@ class Toast(QWidget):
         if cls._instance is None:
             cls._instance = Toast()
         inst = cls._instance
+        panel = QCoreApplication.instance().property("toastPanelStyle")
+        if panel:
+            inst.label.setStyleSheet(panel + "padding:10px 18px;")
         inst.label.setText(text)
         inst.adjustSize()
         scr = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
@@ -574,7 +579,7 @@ class ConfirmDialog(FramelessDialog):
     def ask(cls, parent, t, title, message, checkbox=None, ok_text="确定",
             warn_checkbox=False):
         d = cls(parent, t, title, message, checkbox, ok_text, True, warn_checkbox)
-        ok = d.exec() == QDialog.Accepted
+        ok = run_qt(d) == QDialog.Accepted
         return ok, (d.checkbox.isChecked() if d.checkbox else False)
 
 
@@ -620,14 +625,14 @@ class InputDialog(FramelessDialog):
     @classmethod
     def get_text(cls, parent, t, title, label, text=""):
         d = cls(parent, t, title, label, text=text)
-        if d.exec() != QDialog.Accepted:
+        if run_qt(d) != QDialog.Accepted:
             return "", False
         return d._finish(), True
 
     @classmethod
     def get_item(cls, parent, t, title, label, items, current=0):
         d = cls(parent, t, title, label, items=items, current=current)
-        if d.exec() != QDialog.Accepted:
+        if run_qt(d) != QDialog.Accepted:
             return "", False
         return d._finish(), True
 
@@ -722,12 +727,12 @@ class EyeDropper(QDialog):
             p.drawText(mx, my + size * zoom + 20, col.name().upper())
 
     def mouseMoveEvent(self, e):
-        self._pos = e.globalPosition().toPoint()
+        self._pos = global_point(e)
         self.update()
 
     def mousePressEvent(self, e):
         img = self.shot.toImage()
-        sx, sy = self._shot_point(e.globalPosition().toPoint())
+        sx, sy = self._shot_point(global_point(e))
         if 0 <= sx < img.width() and 0 <= sy < img.height():
             self.color = img.pixelColor(sx, sy)
         self.accept()
@@ -840,13 +845,13 @@ class ColorDialog(FramelessDialog):
         # 注意：不能 hide() 本对话框——模态 exec 循环会因隐藏立即以 Rejected 结束，
         # 导致 exec() 返回 0、取色结果被丢弃。吸管窗口全屏置顶会自然盖住本对话框。
         d = EyeDropper(self.parent())
-        if d.exec() == QDialog.Accepted and d.color:
+        if run_qt(d) == QDialog.Accepted and d.color:
             self._set(d.color)
 
     @classmethod
     def get_color(cls, parent, t, initial: QColor, with_alpha=True):
         d = cls(parent, t, initial, with_alpha)
-        if d.exec() == QDialog.Accepted:
+        if run_qt(d) == QDialog.Accepted:
             return d.color
         return None
 

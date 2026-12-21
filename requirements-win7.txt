@@ -1,0 +1,7 @@
+# CPython 3.8.10 x64 only
+PySide2==5.15.2.1
+shiboken2==5.15.2.1
+PyInstaller==6.11.1
+pyinstaller-hooks-contrib==2026.11
+setuptools==75.3.2
+pefile==2023.2.7

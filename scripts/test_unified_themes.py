@@ -7,11 +7,12 @@ import tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
-from PySide6.QtWidgets import QApplication
+from qt_compat.QtWidgets import QApplication
 
 import core
 import i18n
 import settings as settings_mod
+from main import App
 
 app = QApplication([])
 tmp = tempfile.mkdtemp()
@@ -63,8 +64,7 @@ class FakeApp:
         self.win = None
         self.settings_win = None
 
-    def apply_theme(self, kind="all"):
-        pass
+    apply_theme = App.apply_theme
 
 
 fa = FakeApp()

@@ -5,9 +5,9 @@ import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
 
-from PySide6.QtWidgets import QApplication
-from PySide6.QtTest import QTest
-from PySide6.QtCore import Qt, QPoint
+from qt_compat.QtWidgets import QApplication
+from qt_compat.QtTest import QTest
+from qt_compat.QtCore import Qt, QPoint
 
 import core
 import i18n
@@ -85,7 +85,7 @@ assert order_map["提醒A"] == 10 and order_map["提醒C"] == 20 and order_map["
 print("PASS: 提醒拖拽排序 + 持久化 order")
 
 # 高度钳制：把窗口移到屏幕中部，内容超高时底部不超屏幕
-from PySide6.QtGui import QGuiApplication
+from qt_compat.QtGui import QGuiApplication
 scr = QGuiApplication.primaryScreen().availableGeometry()
 win.move(scr.right() - 500, scr.top() + 400)
 win._user_resized = False

@@ -3,27 +3,28 @@
 一个贴在桌面上的无边框磨砂悬浮记事挂件：自动创建项目文件夹、工作记录、待办事项、循环任务、定时提醒、下班倒计时。
 A frameless, frosted-glass floating widget on your desktop: auto-created project folders, work logs, todos, recurring tasks, reminders, and an off-work countdown.
 
-**完全本地离线运行，不联网、不收集任何信息 · 100% local and offline — no accounts, no cloud, no tracking.**
-（可选：启动时可检查 GitHub 更新，仅访问官方公开接口 · Optional: startup update check, connects only to the public GitHub API）
+**项目和设置保存在本机，日常记事可离线使用。**
+可在「设置 → 关于」关闭启动检查更新。检查更新会连接 GitHub Releases，必要时使用备用镜像。
 
-![Version](https://img.shields.io/badge/version-v1.3.0-blue)
+![Version](https://img.shields.io/badge/source-v1.4.0-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Python](https://img.shields.io/badge/Python-3.14+-8A2BE2)
 ![PySide6](https://img.shields.io/badge/UI-PySide6-4fc3f7)
 
 ---
 
-## 📥 立即下载 / Download
+## v1.4.0 · 下载
 
-> 👇 **两步搞定：点下面的链接 → 下载 → 双击运行。** Windows 10/11（64 位）。
+支持历史项目批量绑定、程序直达与自定义图标、搜索清空、分栏吸顶和收展、离线图文帮助、Win+D 常驻桌面。[查看更新日志](docs/RELEASE_NOTES_v1.4.0.md)
 
-| 版本 | 下载 | 说明 |
-|---|---|---|
-| ✅ **Portable 版（推荐）** | [⬇️ 从 GitHub 下载](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/latest/download/ZhaxxxxxxQAQ_Portable_v1.3.0.zip) · [🇨🇳 Gitee 下载](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases) | **免安装**：解压后双击 `ZhaxxxxxxQAQ.exe` 即可使用；数据保存在解压目录内，U 盘 / 网盘随身携带 |
-| 📦 **安装版** | [⬇️ 从 GitHub 下载](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/latest/download/ZhaxxxxxxQAQ_Setup_v1.3.0.exe) · [🇨🇳 Gitee 下载](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases) | 传统安装：可选开机自启、桌面快捷方式、自定义安装路径；自带干净卸载器 |
+| Windows 64 位系统 | 安装版 | 便携版 |
+| --- | --- | --- |
+| Windows 10 (1809+) / Windows 11 | [ZhaxxxxxxQAQ_Setup_v1.4.0.exe](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0/ZhaxxxxxxQAQ_Setup_v1.4.0.exe) | [ZhaxxxxxxQAQ_Portable_v1.4.0.zip](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0/ZhaxxxxxxQAQ_Portable_v1.4.0.zip) |
+| Windows 7 SP1 | [ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.0.exe](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.0.exe) | [ZhaxxxxxxQAQ_Win7_x64_Portable_v1.4.0.zip](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0-win7/ZhaxxxxxxQAQ_Win7_x64_Portable_v1.4.0.zip) |
 
-> 💡 **推荐 Portable 版**：无需安装、无残留，想用就双击，想走就带走。
-> GitHub 打不开？直接用上面 🇨🇳 Gitee 链接。
+请将两种版本放在不同目录，升级前备份整个应用目录及外部项目。Win7 和 Win10 实机验收待完成。
+
+[Gitee](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases) · [GitHub Releases](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases)
 
 ---
 
@@ -63,20 +64,20 @@ A frameless, frosted-glass floating widget on your desktop: auto-created project
 - **Data management**: full-text search, type filters, JSON/CSV export/import (duplicate-safe), guarded deletion, tag manager, recurring history
 - **🌐 Bilingual**: Simplified Chinese / English UI, switchable in Settings → Personalization
 - **🔄 Auto-update**: checks GitHub Releases on startup; one-click download & install when a new version is found (Settings → About to toggle / check manually)
-- **Lightweight**: ~0% CPU when idle, ~19 MB installer
+- **v1.4.0 installers** weigh 27.3 MiB for standard x64 and 26.3 MiB for the Windows 7 x64 edition.
 
 ![Settings](docs/screenshots/settings_en.png)
 
 ### Install
 
 Download the latest installer from [Releases](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases)
-(`ZhaxxxxxxQAQ_Setup_v1.3.0.exe`) and run it.
+(`ZhaxxxxxxQAQ_Setup_v1.4.0.exe`) and run it.
 
 **For users in China**: if GitHub is slow or unreachable, use the domestic mirror repository:
 [Gitee Mirror](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ) (also findable by searching "Gitee ZhaxxxxxxQAQ");
 the in-app auto-update switches to the China mirror automatically — no VPN needed.
 
-> Windows 10/11 (64-bit). Fully offline — uninstall by deleting the app folder.
+> Back up data and projects before removing or upgrading v1.3.0.
 
 ---
 
@@ -110,24 +111,24 @@ the in-app auto-update switches to the China mirror automatically — no VPN nee
 - **数据管理**：全文搜索、类型筛选、JSON/CSV 导出导入（防重复）、防误删确认、标签管理、循环完成历史
 - **🌐 中英双语**：设置 → 个性化 可切换简体中文 / English，全球用户均可使用
 - **🔄 自动更新**：启动时检查 GitHub Releases，发现新版本一键下载安装（设置 → 关于 可关闭/手动检查）
-- **轻量**：待机 CPU 占用接近 0，安装包约 19MB
+- **轻量**：空闲时按需刷新时钟，拖动排序只移动对应行
 
 ![设置界面](docs/screenshots/settings_zh.png)
 
 ### 安装
 
 在 [Releases](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases) 下载最新版安装包
-（`ZhaxxxxxxQAQ_Setup_v1.3.0.exe`），双击安装即可。
+（`ZhaxxxxxxQAQ_Setup_v1.4.0.exe`），双击安装即可。
 安装时可选择简体中文 / English、自定义安装路径、选择是否创建桌面快捷方式与开机自启。
 
 **国内用户**：GitHub 访问不畅时，可到国内镜像仓库下载：
 [Gitee 镜像仓库](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ)（浏览器搜索「Gitee ZhaxxxxxxQAQ」也能找到）；
 软件内的自动更新会自动切换国内镜像源，无需科学上网。
 
-**Portable 版**：同时提供免安装的 `ZhaxxxxxxQAQ_Portable_v1.3.0.zip`，解压即可运行，数据保存在解压目录内，方便携带。
+**Portable 版**：同时提供免安装的 `ZhaxxxxxxQAQ_Portable_v1.4.0.zip`，解压即可运行，数据保存在解压目录内，方便携带。
 
-> Windows 10/11（64 位）。完全本地离线，不联网不收集任何信息。
-> 卸载：使用安装目录或开始菜单中的「卸载 ZhaxxxxxxQAQ」，卸载时会自动关闭应用并彻底清理数据、开机自启与注册表项，无任何残留。
+> 升级或卸载前请先从托盘退出并备份 config.json、data、项目目录和导出记录。
+> v1.3.0 的卸载程序会清理安装目录中的数据和工作文件夹。v1.4.0 安装器已移除这项清理规则。
 
 ---
 
@@ -151,15 +152,12 @@ The tray icon prefers a `图标.png` on the user's Desktop and falls back to `re
 
 ## Packaging / 打包发布
 
-```bash
-python -m PyInstaller --noconfirm --clean --windowed --name ZhaxxxxxxQAQ ^
-  --icon "resources\tray_round.ico" --add-data "resources;resources" ^
-  --exclude-module PySide6.QtQuick --exclude-module PySide6.QtQml ^
-  --exclude-module PySide6.QtPdf --exclude-module PySide6.QtOpenGL ^
-  --exclude-module PySide6.QtOpenGLWidgets --exclude-module PySide6.QtNetwork ^
-  --exclude-module PySide6.QtSvg --exclude-module PySide6.QtVirtualKeyboard ^
-  --exclude-module PySide6.QtWebSockets --exclude-module PySide6.QtTest app\main.py
-# Then prune unused Qt DLLs in dist\ZhaxxxxxxQAQ\_internal\PySide6\ and build with Inno Setup.
+先按[双环境说明](docs/Win7-beta5.md)准备 Python、PyInstaller 和 Inno Setup 6，然后在项目根目录运行。
+
+```powershell
+.\build\rebuild.ps1 both
+.\venv\Scripts\python.exe -X utf8 scripts\run_regression.py
+.\build\win7-env\tools\python.exe -X utf8 scripts\run_regression.py
 ```
 
 ## Directory Layout / 目录结构

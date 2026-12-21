@@ -12,7 +12,9 @@ import logging
 import os
 import re
 import shutil
+import stat
 import sys
+import tempfile
 import traceback
 import uuid
 import webbrowser
@@ -38,7 +40,7 @@ ICON_PATH = os.path.join(RES_DIR, "icon.jpg")
 LOGO_PATH = os.path.join(RES_DIR, "logo.png")
 VBS_PATH = os.path.join(ROOT, "ZhaxxxxxxQAQ.vbs")
 APP_NAME = "ZhaxxxxxxQAQ"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 RUN_REG_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 # 托盘图标：优先用户桌面上的 图标.png（按当前用户主目录推导，不硬编码个人路径），
@@ -250,7 +252,7 @@ DEFAULT_CONFIG = {
         for nm, t in DEFAULT_THEMES.items()
     },
     "window": {"x": None, "y": None, "w": 330, "h": None,
-               "locked": False, "topmost": False, "compact": False,
+               "locked": False, "topmost": False, "desktop_resident": True, "compact": False,
                "click_through": False, "show_clock": True},
     "base_folder": DEFAULT_BASE_FOLDER,
     "custom_folders": [],
@@ -290,24 +292,46 @@ DEFAULT_CONFIG = {
 }
 
 
+def _write_json(path, data, indent):
+    """同目录写好再替换，异常时保留原文件。"""
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False,
+                dir=os.path.dirname(os.path.abspath(path)), suffix=".tmp") as f:
+            tmp = f.name
+            json.dump(data, f, ensure_ascii=False, indent=indent)
+        os.replace(tmp, path)
+        return True
+    except (OSError, ValueError, TypeError):
+        log.exception("保存 %s 失败", path)
+        if tmp:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        return False
+
+
 class Config:
     def __init__(self, path=CONFIG_PATH):
         self.path = path
         self.data = json.loads(json.dumps(DEFAULT_CONFIG))
-        raw_rules = None
+        loaded = {}
         if os.path.exists(path):
             try:
                 with open(path, "r", encoding="utf-8-sig") as f:
-                    loaded = json.load(f)
-                    raw_rules = loaded.get("folder_rules")
+                    raw = json.load(f)
+                    if not isinstance(raw, dict):
+                        raise ValueError("Invalid configuration")
+                    loaded = raw
                     self._merge(self.data, loaded)
             except Exception:
                 log.error("读取 config.json 失败:\n" + traceback.format_exc())
-        self._migrate(raw_rules)
+        self._migrate(loaded)
         if self._migrate_theme_images():
             self.save()
 
-    def _migrate(self, raw_rules=None):
+    def _migrate(self, loaded):
         """旧版本配置升级。"""
         fr = self.data.get("folder_rules")
         if isinstance(fr, dict) and "levels" in fr:
@@ -334,20 +358,20 @@ class Config:
                 if old_diy.get("components"):
                     db.setdefault("components", {})["compact"] = \
                         (old_diy.get("components") or {}).get("compact") or {}
-        for k in ("bg", "hover", "accent", "radius"):
-            if k not in cs:
-                cs[k] = DEFAULT_CONFIG["compact_style"].get(k, "")
         # 兼容 v1.3.0beta3 中间版：紧凑背景曾存于 theme.diy_bg.components.compact，
-        # 若紧凑主题自身没有背景则迁移回来（紧凑背景归属紧凑主题）
-        th = self.data.get("theme") or {}
-        th_comp = ((th.get("diy_bg") or {}).get("components") or {}).get("compact") or {}
-        if th_comp and not (cs.get("diy_bg") or {}).get("components", {}).get("compact"):
-            cs.setdefault("diy_bg", {}).setdefault("components", {})["compact"] = dict(th_comp)
+        # 只依据原始配置判断，合并后的默认背景始终含有 compact 占位项。
+        old = loaded.get("compact_style") or {}
+        bg = self.data["theme"].get("diy_bg") or {}
+        th_comp = (bg.get("components") or {}).get("compact")
+        if th_comp and "diy_bg" not in old and "diy" not in old:
+            cs["diy_bg"]["enabled"] = bool(bg.get("enabled"))
+            cs["diy_bg"]["components"]["compact"] = dict(th_comp)
         # 主题栏条目统一为三合一结构（v1.3.0beta3 及以前：单主题字典）
         saved = self.data.get("saved_themes")
         if isinstance(saved, dict):
             for nm, entry in saved.items():
-                if isinstance(entry, dict) and "theme" not in entry:
+                if isinstance(entry, dict) and not any(
+                        k in entry for k in ("theme", "theme_settings", "compact_style")):
                     saved[nm] = {"theme": entry}
 
     def _migrate_theme_images(self):
@@ -402,11 +426,7 @@ class Config:
         self.save()
 
     def save(self):
-        try:
-            with open(self.path, "w", encoding="utf-8") as f:
-                json.dump(self.data, f, ensure_ascii=False, indent=2)
-        except Exception:
-            log.error("保存 config.json 失败:\n" + traceback.format_exc())
+        return _write_json(self.path, self.data, indent=2)
 
 
 # ---------------------------------------------------------------- 数据存储
@@ -414,7 +434,8 @@ PRIORITIES = {"high": "高", "mid": "中", "low": "低"}
 PERIODS = {"day": "每天", "week": "每周", "month": "每月", "quarter": "每季",
            "year": "每年", "long": "长期"}
 TYPE_NAMES = {"record": "工作记录", "todo": "待办事项", "recur": "循环任务",
-              "remind": "提醒", "link": "网址直达"}
+              "remind": "提醒", "link": "网址直达", "program": "程序直达"}
+SHORTCUT_TYPES = ("link", "program")
 
 
 def type_name(key: str) -> str:
@@ -444,12 +465,13 @@ def auto_priority(item: dict) -> str:
 def new_item(item_type: str, title: str, **kw) -> dict:
     it = {
         "id": uuid.uuid4().hex[:12],
-        "type": item_type,                    # record / todo / recur
+        "type": item_type,
         "title": title,
         "created": dt_str(now()),
         "priority": kw.get("priority", "mid"),
         "tags": kw.get("tags", []),
         "folder": kw.get("folder"),
+        "folder_source": kw.get("folder_source"),   # generated / imported / manual
         "folder_rule": kw.get("folder_rule"),       # 创建时选用的平行生成规则名
         "order": kw.get("order", 0),
         "deadline": kw.get("deadline"),       # todo 用，ISO 分钟
@@ -460,9 +482,54 @@ def new_item(item_type: str, title: str, **kw) -> dict:
         "recur": kw.get("recur"),             # {"period","time","weekday","monthday","month"}
         "completed_instances": kw.get("completed_instances", []),  # recur 完成时间戳
         "url": kw.get("url"),                 # link 用：直达网址
-        "bar_color": kw.get("bar_color"),     # link 用：名称前竖条颜色
+        "program_path": kw.get("program_path"),
+        "program_icon": kw.get("program_icon"),    # 自选图标的 PNG 缩略图，留空使用系统图标
+        "bar_color": kw.get("bar_color"),
     }
     return it
+
+
+def program_path(value: str) -> str:
+    """只接受现有的程序文件和快捷方式，不解析命令行或展开快捷方式。"""
+    if not isinstance(value, str):
+        return ""
+    path = os.path.normpath(value.strip().strip('"'))
+    if (not os.path.isabs(path) or os.path.splitext(path)[1].lower() not in (".exe", ".lnk")
+            or not os.path.isfile(path)):
+        return ""
+    return path
+
+
+def _start_exe(path, cwd):
+    if sys.version_info >= (3, 10):
+        os.startfile(path, cwd=cwd)
+        return
+    # Python 3.8 的 startfile 不接受 cwd。直接调用同一个 Windows API，
+    # 避免切换整个应用的工作目录，也不把文件路径拼成命令行。
+    import ctypes
+    from ctypes import wintypes
+    execute = ctypes.WinDLL("shell32").ShellExecuteW
+    execute.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR,
+                        wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_int]
+    execute.restype = ctypes.c_ssize_t
+    result = execute(None, "open", path, None, cwd, 1)
+    if result <= 32:
+        raise OSError(result, "ShellExecuteW failed", path)
+
+
+def open_program(value: str) -> bool:
+    path = program_path(value)
+    if not path:
+        return False
+    try:
+        if path.lower().endswith(".lnk"):
+            os.startfile(path)  # 让 Windows 使用快捷方式自己的参数和起始位置。
+        else:
+            _start_exe(path, cwd=os.path.dirname(path))
+        return True
+    except OSError:
+        log.exception("程序启动失败 %s", path)
+        return False
 
 
 def open_url(url: str):
@@ -485,36 +552,50 @@ class DataStore:
         self.load()
 
     def load(self):
+        self._load_failed = False
         if os.path.exists(self.path):
             try:
                 with open(self.path, "r", encoding="utf-8-sig") as f:
-                    self.items = json.load(f).get("items", [])
+                    items = json.load(f)["items"]
+                if not isinstance(items, list):
+                    raise ValueError("Invalid items")
+                self.items = items
             except Exception:
+                self._load_failed = True
                 log.error("读取 data.json 失败:\n" + traceback.format_exc())
-                self.items = []
+
+    def _write(self, items):
+        if self._load_failed:
+            log.error("原数据文件读取失败，已阻止覆盖 data.json")
+            return False
+        return _write_json(self.path, {"items": items}, indent=1)
 
     def save(self):
-        try:
-            tmp = self.path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"items": self.items}, f, ensure_ascii=False, indent=1)
-            os.replace(tmp, self.path)
-        except Exception:
-            log.error("保存 data.json 失败:\n" + traceback.format_exc())
+        return self._write(self.items)
+
+    def replace_items(self, items: list[dict]) -> bool:
+        """批量变更先一次性写入磁盘，成功后再更新内存。"""
+        if not self._write(items):
+            return False
+        self.items = items
+        return True
 
     def add(self, item: dict):
-        self.items.append(item)
-        self.save()
+        if not self.replace_items(self.items + [item]):
+            return False
         log.info(f"添加{TYPE_NAMES.get(item['type'], item['type'])}: {item['title']}")
+        return True
 
     def update(self, item: dict):
         self.save()
         log.info(f"修改事项: {item['title']}")
 
-    def delete(self, ids: list[str]):
-        self.items = [i for i in self.items if i["id"] not in ids]
-        self.save()
+    def delete(self, ids: list[str]) -> bool:
+        removed = set(ids)
+        if not self.replace_items([i for i in self.items if i["id"] not in removed]):
+            return False
         log.info(f"删除 {len(ids)} 条事项")
+        return True
 
     def find(self, item_id: str) -> dict | None:
         for i in self.items:
@@ -537,30 +618,25 @@ class DataStore:
 def parse_hm(s: str | None, default=(9, 0)) -> tuple[int, int]:
     """解析 "HH:MM" → (时, 分)，失败返回 default。"""
     try:
-        hh, mm = str(s or "").split(":")
-        return int(hh), int(mm)
-    except Exception:
-        return default
-
-
-def _recur_time(item) -> tuple[int, int]:
-    try:
-        return parse_hm(item["recur"].get("time", "09:00"))
-    except Exception:
-        return 9, 0
+        hh, mm = map(int, str(s or "").split(":"))
+        if 0 <= hh < 24 and 0 <= mm < 60:
+            return hh, mm
+    except ValueError:
+        pass
+    return default
 
 
 def _at(d, hh, mm) -> datetime:
     return datetime(d.year, d.month, d.day, hh, mm)
 
 
-def next_occur(item: dict, after: datetime) -> datetime:
+def next_occur(item: dict, after: datetime) -> datetime | None:
     """下一次提醒时间（严格晚于 after）；长期任务无循环，返回 None。"""
     r = item.get("recur") or {}
     period = r.get("period", "day")
     if period == "long":
         return None
-    hh, mm = _recur_time(item)
+    hh, mm = parse_hm(r.get("time"))
     created = parse_dt(item.get("created")) or now()
     if period == "day":
         cand = _at(after, hh, mm)
@@ -611,7 +687,7 @@ def prev_occur(item: dict, before: datetime) -> datetime | None:
     period = r.get("period", "day")
     if period == "long":
         return None
-    hh, mm = _recur_time(item)
+    hh, mm = parse_hm(r.get("time"))
     if period == "day":
         cand = _at(before, hh, mm)
         if cand > before:
@@ -700,6 +776,55 @@ def unique_path(path: str) -> str:
 def item_date(item: dict):
     """事项所属日期：一律按创建时间归档（创建文件夹时用）。"""
     return (parse_dt(item.get("created")) or now()).date()
+
+
+def path_key(path: str) -> str:
+    return os.path.normcase(os.path.abspath(path))
+
+
+def removable_folders(selected, items, base=None):
+    """只允许移除本应用生成的目录。不得连带移除其他绑定、程序或其上级目录。"""
+    candidates = [it["folder"] for it in selected if it.get("folder_source") == "generated"
+                  and it.get("folder") and it["type"] not in SHORTCUT_TYPES]
+    if not candidates:
+        return []
+    root = path_key(os.path.realpath(base)) if base else None
+    removing = {it["id"] for it in selected}
+    protected = set()
+    for item in items:
+        folder = item.get("folder")
+        if folder and (item.get("folder_source") != "generated" or item["id"] not in removing):
+            protected.add(path_key(os.path.realpath(folder)))
+        if item.get("program_path"):
+            protected.add(path_key(os.path.realpath(item["program_path"])))
+    result = []
+    for path in dict.fromkeys(candidates):
+        # Python 3.8 没有 isjunction。拒绝任何重解析点，读取失败时也保留目录。
+        try:
+            info = os.lstat(path)
+        except (OSError, ValueError):
+            continue
+        if not stat.S_ISDIR(info.st_mode) or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            continue
+        key = path_key(os.path.realpath(path))
+        if os.path.dirname(key) == key:
+            continue
+        if root and (key == root or not key.startswith(os.path.join(root, ""))):
+            continue
+        if any(key == p or p.startswith(os.path.join(key, ""))
+               or key.startswith(os.path.join(p, "")) for p in protected):
+            continue
+        result.append(path)
+    return result
+
+
+def delete_folders(folders):
+    for folder in folders:
+        try:
+            shutil.rmtree(folder)
+            log.info(f"删除文件夹: {folder}")
+        except OSError:
+            log.exception("删除文件夹失败 %s", folder)
 
 
 def custom_folder_path(base_folder: str, name: str) -> str:
@@ -822,7 +947,8 @@ CSV_FIELDS = ["id", "type", "title", "created", "deadline", "priority", "done",
               "tags", "folder", "folder_rule", "order", "remind_advance",
               "remind_time", "notified_for",
               "recur_period", "recur_time", "recur_weekday", "recur_monthday",
-              "recur_month", "completed_instances", "url", "bar_color"]
+              "recur_month", "completed_instances", "url", "bar_color",
+              "program_path", "folder_source", "program_icon"]
 
 
 def _item_to_row(it: dict) -> dict:
@@ -833,13 +959,16 @@ def _item_to_row(it: dict) -> dict:
         "priority": it.get("priority", "mid"), "done": int(bool(it.get("done"))),
         "tags": ";".join(it.get("tags", [])), "folder": it.get("folder") or "",
         "folder_rule": it.get("folder_rule") or "",
-        "order": it.get("order", 0), "remind_advance": it.get("remind_advance") or "",
+        "order": it.get("order", 0), "remind_advance": it.get("remind_advance"),
         "remind_time": it.get("remind_time") or "", "notified_for": it.get("notified_for") or "",
         "recur_period": r.get("period", ""), "recur_time": r.get("time", ""),
         "recur_weekday": r.get("weekday", ""), "recur_monthday": r.get("monthday", ""),
         "recur_month": r.get("month", ""),
         "completed_instances": ";".join(it.get("completed_instances", [])),
         "url": it.get("url") or "", "bar_color": it.get("bar_color") or "",
+        "program_path": it.get("program_path") or "",
+        "program_icon": it.get("program_icon") or "",
+        "folder_source": it.get("folder_source") or "",
     }
 
 
@@ -850,11 +979,8 @@ def _row_to_item(row: dict) -> dict:
         for k in ("weekday", "monthday", "month"):
             v = row.get(f"recur_{k}")
             if v not in ("", None):
-                try:
-                    recur[k] = int(v)
-                except ValueError:
-                    pass
-    adv = row.get("remind_advance")
+                recur[k] = int(v)
+    adv = (row.get("remind_advance") or "").strip()
     return {
         "id": row.get("id") or uuid.uuid4().hex[:12],
         "type": row.get("type") or "record",
@@ -867,17 +993,20 @@ def _row_to_item(row: dict) -> dict:
         "folder": row.get("folder") or None,
         "folder_rule": row.get("folder_rule") or None,
         "order": int(row.get("order") or 0),
-        "remind_advance": int(adv) if str(adv or "").isdigit() else None,
+        "remind_advance": int(adv) if adv else None,
         "remind_time": row.get("remind_time") or None,
         "notified_for": row.get("notified_for") or None,
         "recur": recur,
         "completed_instances": [t for t in (row.get("completed_instances") or "").split(";") if t],
         "url": row.get("url") or None, "bar_color": row.get("bar_color") or None,
+        "program_path": row.get("program_path") or None,
+        "program_icon": row.get("program_icon") or None,
+        "folder_source": row.get("folder_source") or None,
     }
 
 
 def export_items(items: list[dict], fmt: str = "json") -> str:
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     if fmt == "csv":
         path = os.path.join(EXPORT_DIR, f"export_{ts}.csv")
         with open(path, "w", encoding="utf-8-sig", newline="") as f:
@@ -893,20 +1022,71 @@ def export_items(items: list[dict], fmt: str = "json") -> str:
     return path
 
 
+def _validate_import(it):
+    """在写入前检查列表、排序、编辑和定时提醒直接使用的字段。"""
+    if (not isinstance(it, dict) or not isinstance(it.get("title"), str)
+            or not isinstance(it.get("type"), str) or it["type"] not in TYPE_NAMES):
+        raise ValueError("Invalid item")
+    for key in ("id", "created", "priority", "folder", "folder_rule", "program_path",
+                "program_icon", "url", "bar_color", "deadline", "remind_time", "notified_for"):
+        if it.get(key) is not None and not isinstance(it[key], str):
+            raise ValueError(f"Invalid {key}")
+    for key in ("tags", "completed_instances"):
+        values = it.get(key, [])
+        if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+            raise ValueError(f"Invalid {key}")
+    for key in ("deadline", "remind_time"):
+        if it.get(key) and not parse_dt(it[key]):
+            raise ValueError(f"Invalid {key}")
+    if type(it.get("order", 0)) is not int:
+        raise ValueError("Invalid order")
+    advance = it.get("remind_advance")
+    if advance is not None and (type(advance) is not int or not -1 <= advance <= 2**31 - 1):
+        raise ValueError("Invalid reminder")
+    r = it.get("recur")
+    if r is not None:
+        if (not isinstance(r, dict) or not isinstance(r.get("period", "day"), str)
+                or r.get("period", "day") not in PERIODS
+                or ("time" in r and parse_hm(r["time"], None) is None)):
+            raise ValueError("Invalid recurrence")
+        for key, lo, hi in (("weekday", 0, 6), ("month", 1, 12), ("monthday", 1, 31)):
+            if key in r and (type(r[key]) is not int or not lo <= r[key] <= hi):
+                raise ValueError(f"Invalid {key}")
+
+
 def import_file(path: str) -> list[dict]:
     ext = os.path.splitext(path)[1].lower()
     if ext == ".csv":
         with open(path, "r", encoding="utf-8-sig", newline="") as f:
-            return [_row_to_item(r) for r in csv.DictReader(f)]
-    with open(path, "r", encoding="utf-8") as f:
-        data = json.load(f)
-    items = data.get("items", data if isinstance(data, list) else [])
+            reader = csv.DictReader(f)
+            if "title" not in (reader.fieldnames or ()):
+                raise ValueError("Missing title column")
+            items = [_row_to_item(r) for r in reader]
+    else:
+        with open(path, "r", encoding="utf-8-sig") as f:
+            data = json.load(f)
+        items = data if isinstance(data, list) else data["items"]
+    if not isinstance(items, list):
+        raise ValueError("Invalid items")
     for it in items:
-        it.setdefault("id", uuid.uuid4().hex[:12])
+        _validate_import(it)
+        # 外部文件不能授予本机删除目录的权限。
+        if it.get("folder_source") == "generated" or (it.get("folder") and it.get("folder_source") != "imported"):
+            it["folder_source"] = "manual"
+        if it["type"] in SHORTCUT_TYPES:
+            it["folder"] = None
+        if not it.get("id"):
+            it["id"] = uuid.uuid4().hex[:12]
+        if not it.get("created"):
+            it["created"] = dt_str(now())
         it.setdefault("completed_instances", [])
         it.setdefault("tags", [])
     return items
 
 
 def dup_key(it: dict):
+    if it.get("type") == "program" and it.get("program_path"):
+        return ("program", path_key(it["program_path"]), it.get("title"))
+    if it.get("folder_source") == "imported" and it.get("folder"):
+        return ("imported", path_key(it["folder"]))
     return (it.get("type"), it.get("title"), it.get("created"))

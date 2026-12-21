@@ -8,7 +8,7 @@ from datetime import timedelta
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
-from PySide6.QtWidgets import QApplication
+from qt_compat.QtWidgets import QApplication
 
 import core
 import i18n
@@ -113,7 +113,7 @@ win = FloatWindow(fa2)
 fa2.win = win
 win.show()
 app.processEvents()
-from PySide6.QtWidgets import QLabel
+from qt_compat.QtWidgets import QLabel
 row = QLabel("x")
 row.setObjectName("ItemRow")
 row.group_key = "recur"

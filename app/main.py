@@ -1,26 +1,26 @@
 # -*- coding: utf-8 -*-
-"""ZhaxxxxxxQAQ 入口：系统托盘、全局快捷键、提醒调度、窗口协调。
-待机时仅有一个 20s 定时器，CPU 占用接近 0。"""
+"""ZhaxxxxxxQAQ 入口：系统托盘、全局快捷键、提醒调度、窗口协调。"""
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import sys
 import traceback
-from datetime import timedelta
 
-from PySide6.QtCore import QLockFile, QObject, QTimer
-from PySide6.QtGui import QCursor, QGuiApplication, QIcon
-from PySide6.QtWidgets import (QApplication, QDialog, QSystemTrayIcon)
+from qt_compat import run_qt
+from qt_compat.QtCore import QLockFile, QObject, Qt, QTimer
+from qt_compat.QtGui import QCursor, QIcon
+from qt_compat.QtWidgets import (QApplication, QDialog, QSystemTrayIcon)
 
 import core
 import i18n
 import theme as theme_mod
 from core import log
+from desktop import DesktopResident
 from i18n import tr
 from hotkeys import HotkeyPoller
 from main_window import FloatWindow
+from reminders import ReminderQueue
 from widgets import (Toast, VK_MAP, ConfirmDialog, apply_frosted,
                      set_click_through, styled_menu)
 
@@ -49,17 +49,21 @@ class App(QObject):
         i18n.set_lang(self.config.get("language", default="zh"))
         self.store = core.DataStore()
         self.t = self.config.get("theme")
-        self.qapp.setStyleSheet(theme_mod.build_qss(self.t))
+        theme_mod.apply_desktop_style(self.qapp, self.t)
         self.qapp.setWindowIcon(QIcon(core.ICON_PATH))
 
-        self.snoozed: dict[str, object] = {}
-        self._reminder_dialogs: list = []
+        self.reminders = ReminderQueue(self)
         self.settings_win: object | None = None
         self._update_nagged = False
         self._update_check_manual = False
+        self._update_pending = False
+        self._update_dialog = None
         self.update_checker = None
 
         self.win = FloatWindow(self)
+        self.desktop = DesktopResident(self.win)
+        self.qapp.aboutToQuit.connect(self.desktop.shutdown)
+        self._sync_desktop()
         self._build_tray()
         self._build_hotkeys()
         self.reload_hotkeys()
@@ -73,7 +77,8 @@ class App(QObject):
         # 开机自启：不自动写入注册表（避免未签名程序首次运行写 Run 项
         # 被 Defender 的 ML 行为检测误报为持久化威胁）。
         # 仅当用户主动开启（安装器勾选自启，或在设置中勾选）时才写入。
-        log.info(f"{core.APP_NAME} v{core.APP_VERSION} 启动")
+        from qt_compat.QtCore import qVersion
+        log.info(f"{core.APP_NAME} v{core.APP_VERSION} 启动 (Python {sys.version.split()[0]}, Qt {qVersion()})")
 
         # 自动更新检查（启动 4 秒后静默进行）
         QTimer.singleShot(4000, self.check_updates)
@@ -106,9 +111,16 @@ class App(QObject):
             return
         if not manual and self._update_nagged:
             return
-        self._update_check_manual = manual
+        if self._update_dialog is not None and self._update_dialog.isVisible():
+            self._update_dialog.raise_()
+            self._update_dialog.activateWindow()
+            return
+        self._update_check_manual = self._update_check_manual or manual
         if manual:
             Toast.show_text(tr("正在检查更新…"))
+        if self._update_pending:
+            return
+        self._update_pending = True
         if self.update_checker is None:
             import updater
             self.update_checker = updater.UpdateCheck()
@@ -117,21 +129,23 @@ class App(QObject):
 
     def _update_result(self, res):
         import updater
+        manual = self._update_check_manual
+        self._update_check_manual = self._update_pending = False
         if not res:
-            if self._update_check_manual:
-                Toast.show_text(tr("已是最新版本"))
+            if manual:
+                Toast.show_text(tr("未能获取适用的更新信息，请稍后重试。"))
             return
-        tag, url, name, body, source = res
+        tag, url, name, body, digest, source = res
         self.config.set("update", "last_source", source)
         if updater.version_tuple(tag) <= updater.version_tuple(core.APP_VERSION):
-            if self._update_check_manual:
+            if manual:
                 Toast.show_text(tr("已是最新版本"))
             return
-        if tag == self.config.get("update", "ignored_version", default=""):
+        if not manual and tag == self.config.get("update", "ignored_version", default=""):
             return
         self._update_nagged = True
         log.info(f"发现新版本: {tag}（来源: {source}）")
-        d = updater.UpdateDialog(self.win, self.t, tag, url, name, body)
+        self._update_dialog = d = updater.UpdateDialog(self.win, self.t, tag, url, name, body, digest)
         d.ignored.connect(
             lambda: self.config.set("update", "ignored_version", tag))
         d.install_requested.connect(self.quit)
@@ -168,6 +182,9 @@ class App(QObject):
         chk("紧凑模式", "compact", lambda v: self.toggle_compact(v))
         chk("锁定位置", "locked", self.set_locked)
         chk("窗口置顶", "topmost", self.set_topmost)
+        desktop = chk("常驻桌面", "desktop_resident", self.set_desktop_resident)
+        desktop.setEnabled(not wcfg.get("topmost"))
+        desktop.setChecked(desktop.isEnabled() and wcfg.get("desktop_resident", True))
         chk("鼠标穿透", "click_through", self.set_click_through)
         m.addSeparator()
         m.addAction(tr("⚙ 设置  Ctrl+Shift+Z+X")).triggered.connect(self.show_settings)
@@ -192,7 +209,6 @@ class App(QObject):
         cur = self.config.get("window", "compact", default=False)
         new = (not cur) if on is None else on
         self.win.set_compact(new)
-        self.config.set("window", "compact", new)
         self._rebuild_menu()
 
     def set_locked(self, v: bool):
@@ -201,9 +217,22 @@ class App(QObject):
         self._rebuild_menu()
 
     def set_topmost(self, v: bool):
+        self.desktop.enable(False)
         self.config.set("window", "topmost", v)
         self.win.save_geometry()
-        self.win.apply_window_state()
+        self.win.apply_window_state(show=self.win.isVisible())
+        self._sync_desktop()
+        self._rebuild_menu()
+
+    def _sync_desktop(self):
+        cfg = self.config.get("window")
+        self.desktop.enable(cfg.get("desktop_resident", True) and not cfg.get("topmost"))
+
+    def set_desktop_resident(self, enabled: bool):
+        self.config.set("window", "desktop_resident", enabled)
+        self._sync_desktop()
+        if not enabled and not self.config.get("window", "topmost"):
+            self.desktop.restore_bottom()
         self._rebuild_menu()
 
     def set_click_through(self, v: bool | None = None):
@@ -227,9 +256,12 @@ class App(QObject):
             lambda: self.add_item("recur"))
         m.addAction(tr("🔗 添加网址直达")).triggered.connect(
             lambda: self.add_item("link"))
+        m.addAction(tr("▶ 添加程序直达")).triggered.connect(
+            lambda: self.add_item("program"))
         m.addAction(tr("⏰ 添加提醒")).triggered.connect(
             lambda: self.add_reminder())
-        m.exec(QCursor.pos())
+        run_qt(m, QCursor.pos())
+        m.deleteLater()
 
     def add_reminder(self):
         """添加一次性提醒（仅名称 + 时间，不绑定文件夹）。"""
@@ -252,14 +284,16 @@ class App(QObject):
         m.addSeparator()
         m.addAction(tr("🗑 删除")).triggered.connect(
             lambda: self._delete_reminder(item))
-        m.exec(gpos)
+        self.win.add_group_actions(m)
+        run_qt(m, gpos)
+        m.deleteLater()
 
     def _complete_reminder(self, item: dict):
         item["done"] = True
         item["notified_for"] = item.get("remind_time")
         log.info(f"提醒完成: {item['title']}")
         self.store.save()
-        self.win.refresh()
+        self.items_changed()
 
     def _delete_reminder(self, item: dict):
         ok, _ = ConfirmDialog.ask(self.win, self.t, tr("删除提醒"),
@@ -267,7 +301,7 @@ class App(QObject):
                                   ok_text=tr("删除"))
         if ok:
             self.store.delete([item["id"]])
-            self.win.refresh()
+            self.items_changed()
 
     def quick_record(self, custom_time: bool):
         from editor import ItemEditDialog
@@ -285,7 +319,9 @@ class App(QObject):
     def _commit_new_item(self, it):
         if it["type"] == "todo":
             it["order"] = self.store.next_order()
-        self.store.add(it)
+        if not self.store.add(it):
+            Toast.show_text(tr("保存失败，原数据未改动。请检查磁盘空间和写入权限后重试。"))
+            return
         self.win.refresh()
         Toast.show_text(tr("已添加：{title}").replace("{title}", it["title"]))
 
@@ -297,13 +333,13 @@ class App(QObject):
 
     def _commit_edit_item(self, it):
         self.store.update(it)
-        self.win.refresh()
+        self.items_changed()
 
     def show_detail(self, item: dict):
         from editor import DetailDialog
-        self.win.highlight_id = None
+        self.win.clear_highlight()
         d = DetailDialog(self.win, self.t, self.store, item, self.config)
-        d.changed.connect(self.win.refresh)
+        d.changed.connect(self.items_changed)
         d.show()
 
     def item_context_menu(self, item: dict, gpos):
@@ -319,37 +355,41 @@ class App(QObject):
         if item["type"] == "link":
             m.addAction(tr("🌐 打开网址")).triggered.connect(
                 lambda: self.open_link(item))
+        elif item["type"] == "program":
+            m.addAction(tr("▶ 打开程序")).triggered.connect(
+                lambda: self.open_program(item))
         m.addSeparator()
         m.addAction(tr("🗑 删除")).triggered.connect(
             lambda: self.delete_item(item))
-        if item["type"] != "link":
+        if item["type"] not in core.SHORTCUT_TYPES:
             m.addAction(tr("📂 打开工作目录")).triggered.connect(
                 lambda: self.open_folder_flow(item))
-        m.exec(gpos)
+        self.win.add_group_actions(m)
+        run_qt(m, gpos)
+        m.deleteLater()
 
     def delete_item(self, item: dict):
         """右键删除事项；绑定文件夹的可勾选同时删除对应文件夹。"""
-        folder = item.get("folder")
-        has_folder = bool(folder and os.path.isdir(folder))
+        folders = core.removable_folders([item], self.store.items)
         msg = tr("删除事项「{title}」？").replace("{title}", item["title"])
         checkbox = None
-        if has_folder:
+        if folders:
             msg += "\n\n" + tr("已绑定工作文件夹，可勾选同时删除：\n{path}") \
-                .replace("{path}", folder)
+                .replace("{path}", folders[0])
             checkbox = tr("同时删除绑定的工作文件夹（不可恢复！）")
+        elif item.get("folder") or item["type"] == "program":
+            msg += "\n" + tr("仅移除记录，保留原文件和文件夹。")
         ok, del_folder = ConfirmDialog.ask(
             self.win, self.t, tr("确认删除"), msg,
             checkbox=checkbox, ok_text=tr("删除"))
         if not ok:
             return
-        if del_folder and folder:
-            try:
-                shutil.rmtree(folder)
-                log.info(f"删除文件夹: {folder}")
-            except Exception:
-                log.error(f"删除文件夹失败 {folder}:\n" + traceback.format_exc())
-        self.store.delete([item["id"]])
-        self.win.refresh()
+        if not self.store.delete([item["id"]]):
+            Toast.show_text(tr("保存失败，原数据未改动。请检查磁盘空间和写入权限后重试。"))
+            return
+        if del_folder:
+            core.delete_folders(folders)
+        self.items_changed()
         Toast.show_text(tr("已删除 {n} 条").replace("{n}", "1"))
 
     def _toggle_todo(self, item):
@@ -357,7 +397,7 @@ class App(QObject):
         item["priority"] = core.auto_priority(item)
         log.info(f"待办{'完成' if item['done'] else '取消完成'}: {item['title']}")
         self.store.save()
-        self.win.refresh()
+        self.items_changed()
 
     def _complete_instance(self, item):
         pend = core.pending_instance(item)
@@ -365,14 +405,34 @@ class App(QObject):
             item.setdefault("completed_instances", []).append(pend)
             log.info(f"循环任务完成当期: {item['title']} @ {pend}")
             self.store.save()
-            self.win.refresh()
+            self.items_changed()
             Toast.show_text(tr("已完成当期：{title}").replace("{title}", item["title"]))
 
     def open_link(self, item: dict):
         core.open_url(item.get("url"))
 
-    def open_folder_flow(self, item: dict):
+    def open_program(self, item: dict):
+        from editor import launch_program
+        launch_program(self.win, self.t, item, lambda: self.edit_item(item))
+
+    def open_folder_flow(self, item: dict, parent=None):
+        if item["type"] in core.SHORTCUT_TYPES:
+            return
+        parent = parent or self.win
         folder = item.get("folder")
+        if item.get("folder_source") in ("imported", "manual") and (
+                not folder or not os.path.isdir(folder)):
+            from editor import choose_folder
+            ok, _ = ConfirmDialog.ask(
+                parent, self.t, tr("工作目录不可用"),
+                tr("原目录不可用或已解除绑定。请选择已有的项目文件夹。\n{path}").format(
+                    path=folder or ""),
+                ok_text=tr("重新绑定"))
+            if ok and choose_folder(parent, item):
+                self.store.save()
+                self.win.refresh()
+                core.open_folder(item["folder"])
+            return
         if not folder or not os.path.isdir(folder):
             base = self.config.get("base_folder", default=core.DEFAULT_BASE_FOLDER)
             try:
@@ -381,7 +441,7 @@ class App(QObject):
                 rules = self.config.get("folder_rules", default={})
                 idx = core.folder_rule_index(rules, item.get("folder_rule"))
                 folder = core.create_bound_folder(item, base, rules, rule_index=idx)
-                item["folder"] = folder
+                item.update(folder=folder, folder_source="generated")
                 self.store.save()
                 self.win.refresh()
             except OSError:
@@ -402,6 +462,7 @@ class App(QObject):
         from settings import SettingsWindow
         if self.settings_win is None:
             self.settings_win = SettingsWindow(self)
+            self.settings_win.setAttribute(Qt.WA_DeleteOnClose)
             self.settings_win.finished.connect(self._settings_closed)
         self.settings_win.show()
         self.settings_win.raise_()
@@ -411,29 +472,31 @@ class App(QObject):
 
     def _settings_closed(self, *_):
         self.settings_win = None
-        self.win.refresh()
 
     def apply_theme(self, kind="all"):
         if kind in ("theme", "all"):
             self.t = self.config.get("theme")
-            self.qapp.setStyleSheet(theme_mod.build_qss(self.t))
+            theme_mod.apply_desktop_style(self.qapp, self.t)
             self.win.refresh_theme()
-        if kind in ("theme_settings", "all"):
-            if self.settings_win:
-                ts = self.config.get("theme_settings")
-                self.settings_win.t = ts
-                self.settings_win.setStyleSheet(theme_mod.build_qss(ts))
-                apply_frosted(self.settings_win, ts)
-        if kind in ("compact_style", "all"):
-            if self.win is not None:
-                self.win._apply_compact_style()
-                if self.config.get("window", "compact"):
-                    self.win._update_compact_text()
+        if kind in ("theme_settings", "all") and self.settings_win:
+            ts = self.config.get("theme_settings")
+            self.settings_win.t = ts
+            qss = theme_mod.build_qss(ts)
+            if self.settings_win.styleSheet() != qss:
+                self.settings_win.setStyleSheet(qss)
+            apply_frosted(self.settings_win, ts)
+            self.settings_win.apply_diy_settings(ts.get("diy_bg"))
+        if kind == "compact_style":
+            self.win._apply_compact_style()
+            if self.config.get("window", "compact"):
+                self.win._update_compact_text()
+                self.win._fit_timer.start()
 
     # ---------------------------------------------------------------- 快捷键
     def _build_hotkeys(self):
         self.hk = HotkeyPoller(self)
         self.hk.fired.connect(self._hotkey_fired)
+        self.hk.desktop_requested.connect(self.desktop.prepare_switch, Qt.QueuedConnection)
 
     def reload_hotkeys(self):
         hk = self.config.get("hotkeys", default={})
@@ -470,47 +533,16 @@ class App(QObject):
 
     # ---------------------------------------------------------------- 提醒
     def check_reminders(self):
-        now = core.now()
         self.refresh_priorities()
-        r = self.config.get("reminder", default={})
-        due = []
-        for it in self.store.items:
-            snooze = self.snoozed.get(it["id"])
-            if snooze and snooze > now:
-                continue
-            if it["type"] == "todo" and r.get("todo_enabled", True) \
-                    and not it.get("done") and it.get("deadline"):
-                dl = core.parse_dt(it["deadline"])
-                adv = it.get("remind_advance")
-                if adv == -1:
-                    continue    # 不提醒
-                if adv is None:
-                    adv = r.get("todo_advance_minutes", 0)
-                if dl and now >= dl - timedelta(minutes=adv or 0) \
-                        and it.get("notified_for") != it["deadline"]:
-                    due.append((it, self._todo_msg(it, dl, now)))
-            elif it["type"] == "recur" and r.get("recur_enabled", True):
-                pend = core.pending_instance(it)
-                if pend and now >= core.parse_dt(pend) \
-                        and it.get("notified_for") != pend:
-                    due.append((it, tr("循环任务到时间了（{desc}）")
-                                .replace("{desc}", core.recur_desc(it))))
-            elif it["type"] == "remind" and r.get("remind_enabled", True) \
-                    and not it.get("done") and it.get("remind_time"):
-                rt = core.parse_dt(it["remind_time"])
-                adv = it.get("remind_advance") or 0
-                if rt and now >= rt - timedelta(minutes=adv) \
-                        and it.get("notified_for") != it["remind_time"]:
-                    due.append((it, tr("提醒时间到（{time}）")
-                                .replace("{time}", it['remind_time'])))
-        for it, msg in due:
-            self._fire_reminder(it, msg)
-        if due:
-            self.win.refresh()
+        self.reminders.check()
+
+    def items_changed(self):
+        self.reminders.reconcile()
+        self.win.refresh()
 
     def _periodic_tick(self):
-        """20s 周期：行内时间刷新（原 main_window 的 20s 定时器合并至此）
-        + 提醒检查（含优先级刷新），常驻后台仅一个 20s 定时器。"""
+        """20s 周期：行内时间刷新
+        + 提醒检查（含优先级刷新）。"""
         self.win._tick()
         self.check_reminders()
 
@@ -531,74 +563,6 @@ class App(QObject):
         if changed:
             self.store.save()
             self.win.refresh()
-
-    def _todo_msg(self, it, dl, now):
-        if now >= dl:
-            return tr("待办截止时间已到（{deadline}）").replace("{deadline}", it['deadline'])
-        mins = int((dl - now).total_seconds() // 60)
-        return tr("待办将于 {mins} 分钟后截止（{deadline}）") \
-            .replace("{mins}", str(mins)).replace("{deadline}", it['deadline'])
-
-    def _fire_reminder(self, item, message):
-        from editor import ReminderDialog
-        log.info(f"提醒: {item['title']} - {message}")
-        self.win.highlight_id = item["id"]
-        self.win.refresh()
-        try:
-            self.tray.showMessage(core.APP_NAME + " 提醒",
-                                  f"{message}\n{item['title']}",
-                                  QSystemTrayIcon.Information, 8000)
-        except Exception:
-            pass
-        d = ReminderDialog(self.win, self.t, item, message)
-        self._reminder_dialogs.append(d)
-        d.action.connect(lambda act, mins, it=item: self._reminder_done(it, act, mins))
-        d.finished.connect(lambda _=None, dd=d: self._reminder_dialogs.remove(dd)
-                           if dd in self._reminder_dialogs else None)
-        d.show()
-        # 移到屏幕右下角
-        scr = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
-        g = scr.availableGeometry()
-        d.adjustSize()
-        d.move(g.right() - d.width() - 20, g.bottom() - d.height() - 20)
-
-    def _reminder_done(self, item, act: str, mins: int):
-        if item["type"] == "remind":
-            if act == "done":
-                item["done"] = True
-                item["notified_for"] = item.get("remind_time")
-                log.info(f"提醒中完成: {item['title']}")
-                self.store.save()
-            elif act == "snooze":
-                self.snoozed[item["id"]] = core.now() + timedelta(minutes=mins)
-                log.info(f"稍后提醒({mins}分钟): {item['title']}")
-                return   # 仅内存状态，无需落盘
-            else:  # close：本次提醒已处理，不再重复弹出
-                item["notified_for"] = item.get("remind_time")
-                self.store.save()
-        else:
-            key = item["deadline"] if item["type"] == "todo" else core.pending_instance(item)
-            if act == "done":
-                if item["type"] == "todo":
-                    item["done"] = True
-                    item["priority"] = core.auto_priority(item)
-                    log.info(f"提醒中完成待办: {item['title']}")
-                else:
-                    pend = core.pending_instance(item)
-                    if pend:
-                        item.setdefault("completed_instances", []).append(pend)
-                        log.info(f"提醒中完成循环当期: {item['title']} @ {pend}")
-                item["notified_for"] = key
-                self.store.save()
-            elif act == "snooze":
-                self.snoozed[item["id"]] = core.now() + timedelta(minutes=mins)
-                log.info(f"稍后提醒({mins}分钟): {item['title']}")
-                return
-            else:  # close
-                item["notified_for"] = key
-                self.store.save()
-        self.win.highlight_id = None
-        self.win.refresh()
 
     # ---------------------------------------------------------------- 退出 / 重启
     def quit(self):
@@ -640,7 +604,9 @@ class App(QObject):
             if getattr(sys, "frozen", False):
                 cmd = [sys.executable]
             else:
-                cmd = ["wscript.exe", core.VBS_PATH]
+                # 保持当前源码运行环境，兼容版重启时不切换到标准版 venv。
+                cmd = [os.path.join(os.path.dirname(sys.executable), "pythonw.exe"),
+                       "-X", "utf8", os.path.abspath(__file__)]
             subprocess.Popen(cmd)
         except Exception:
             log.error("重启启动失败:\n" + traceback.format_exc())
@@ -648,8 +614,11 @@ class App(QObject):
 
     def run(self):
         Toast.show_text(tr("ZhaxxxxxxQAQ 已在桌面运行"))
-        sys.exit(self.qapp.exec())
+        sys.exit(run_qt(self.qapp))
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--check-runtime"]:
+        from runtime_check import check
+        sys.exit(check())
     App().run()
