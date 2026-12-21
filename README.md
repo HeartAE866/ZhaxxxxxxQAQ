@@ -19,8 +19,8 @@ A frameless, frosted-glass floating widget on your desktop: auto-created project
 
 | Windows 64 位系统 | 安装版 | 便携版 |
 | --- | --- | --- |
-| Windows 10 (1809+) / Windows 11 | [ZhaxxxxxxQAQ_Setup_v1.4.0.exe](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0/ZhaxxxxxxQAQ_Setup_v1.4.0.exe) | [ZhaxxxxxxQAQ_Portable_v1.4.0.zip](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0/ZhaxxxxxxQAQ_Portable_v1.4.0.zip) |
-| Windows 7 SP1 | [ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.0.exe](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.0.exe) | [ZhaxxxxxxQAQ_Win7_x64_Portable_v1.4.0.zip](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0-win7/ZhaxxxxxxQAQ_Win7_x64_Portable_v1.4.0.zip) |
+| Windows 10 (1809+) / Windows 11 | [Gitee 直下](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.0/ZhaxxxxxxQAQ_Setup_v1.4.0.exe) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0/ZhaxxxxxxQAQ_Setup_v1.4.0.exe) | [Gitee 直下](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.0/ZhaxxxxxxQAQ_Portable_v1.4.0.zip) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0/ZhaxxxxxxQAQ_Portable_v1.4.0.zip) |
+| Windows 7 SP1 | [Gitee 直下](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.0-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.0.exe) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.0.exe) | [Gitee 直下](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.0-win7/ZhaxxxxxxQAQ_Win7_x64_Portable_v1.4.0.zip) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0-win7/ZhaxxxxxxQAQ_Win7_x64_Portable_v1.4.0.zip) |
 
 请将两种版本放在不同目录，升级前备份整个应用目录及外部项目。Win7 和 Win10 实机验收待完成。
 
@@ -70,12 +70,10 @@ A frameless, frosted-glass floating widget on your desktop: auto-created project
 
 ### Install
 
-Download the latest installer from [Releases](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases)
+Download the installer from [Gitee Releases](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases) or [GitHub Releases](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases)
 (`ZhaxxxxxxQAQ_Setup_v1.4.0.exe`) and run it.
 
-**For users in China**: if GitHub is slow or unreachable, use the domestic mirror repository:
-[Gitee Mirror](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ) (also findable by searching "Gitee ZhaxxxxxxQAQ");
-the in-app auto-update switches to the China mirror automatically — no VPN needed.
+**If GitHub is unavailable:** use the direct Gitee file links above or [Gitee Releases](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases). These downloads do not require GitHub. The in-app updater uses separate sources; if it fails, download the matching package from Gitee manually.
 
 > Back up data and projects before removing or upgrading v1.3.0.
 
@@ -117,13 +115,11 @@ the in-app auto-update switches to the China mirror automatically — no VPN nee
 
 ### 安装
 
-在 [Releases](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases) 下载最新版安装包
+在 [Gitee 发行版](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases) 或 [GitHub Releases](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases) 下载最新版安装包
 （`ZhaxxxxxxQAQ_Setup_v1.4.0.exe`），双击安装即可。
 安装时可选择简体中文 / English、自定义安装路径、选择是否创建桌面快捷方式与开机自启。
 
-**国内用户**：GitHub 访问不畅时，可到国内镜像仓库下载：
-[Gitee 镜像仓库](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ)（浏览器搜索「Gitee ZhaxxxxxxQAQ」也能找到）；
-软件内的自动更新会自动切换国内镜像源，无需科学上网。
+**无法访问 GitHub 时**：使用上表的 Gitee 直下链接，或从 [Gitee 发行版](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases) 选择附件，无须连接 GitHub。软件内检查更新走的是另一套来源；如果更新失败，可从 Gitee 手动下载对应版本。
 
 **Portable 版**：同时提供免安装的 `ZhaxxxxxxQAQ_Portable_v1.4.0.zip`，解压即可运行，数据保存在解压目录内，方便携带。
 

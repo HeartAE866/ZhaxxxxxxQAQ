@@ -18,8 +18,8 @@ Bulk project linking, program shortcuts, sticky headings, illustrated help and d
 
 | Windows x64 | Installer | Portable |
 | --- | --- | --- |
-| Windows 10 (1809+) / Windows 11 | [ZhaxxxxxxQAQ_Setup_v1.4.0.exe](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0/ZhaxxxxxxQAQ_Setup_v1.4.0.exe) | [ZhaxxxxxxQAQ_Portable_v1.4.0.zip](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0/ZhaxxxxxxQAQ_Portable_v1.4.0.zip) |
-| Windows 7 SP1 | [ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.0.exe](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.0.exe) | [ZhaxxxxxxQAQ_Win7_x64_Portable_v1.4.0.zip](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0-win7/ZhaxxxxxxQAQ_Win7_x64_Portable_v1.4.0.zip) |
+| Windows 10 (1809+) / Windows 11 | [Gitee direct](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.0/ZhaxxxxxxQAQ_Setup_v1.4.0.exe) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0/ZhaxxxxxxQAQ_Setup_v1.4.0.exe) | [Gitee direct](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.0/ZhaxxxxxxQAQ_Portable_v1.4.0.zip) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0/ZhaxxxxxxQAQ_Portable_v1.4.0.zip) |
+| Windows 7 SP1 | [Gitee direct](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.0-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.0.exe) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.0.exe) | [Gitee direct](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.0-win7/ZhaxxxxxxQAQ_Win7_x64_Portable_v1.4.0.zip) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0-win7/ZhaxxxxxxQAQ_Win7_x64_Portable_v1.4.0.zip) |
 
 Use separate folders. Back up your app directory and external projects before upgrading. Windows 7 and 10 device tests are pending.
 
@@ -63,14 +63,12 @@ Use separate folders. Back up your app directory and external projects before up
 
 ## Install
 
-Download the latest installer from [Releases](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases)
+Download the installer from [Gitee Releases](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases) or [GitHub Releases](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases)
 (`ZhaxxxxxxQAQ_Setup_v1.4.0.exe`) and run it.
 During install you can choose Simplified Chinese / English, pick the install path,
 and decide whether to create a desktop shortcut or enable auto-start.
 
-**For users in China**: if GitHub is slow or unreachable, use the domestic mirror repository
-[Gitee Mirror](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ) (search "Gitee ZhaxxxxxxQAQ" to find it);
-the in-app auto-update switches to the China mirror automatically — no VPN needed.
+**If GitHub is unavailable:** use the direct Gitee file links above or [Gitee Releases](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases). These downloads do not require GitHub. The in-app updater uses separate sources; if it fails, download the matching package from Gitee manually.
 
 **Portable build**: a no-install `ZhaxxxxxxQAQ_Portable_v1.4.0.zip` is also provided —
 extract and run; data lives inside the extracted folder.
