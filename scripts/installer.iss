@@ -167,10 +167,41 @@ begin
 #endif
 end;
 
+function LegacyInstallMarker(const P: String): Boolean;
+var
+  Entry: TFindRec;
+  VersionMS, VersionLS: Cardinal;
+  Exe, DataFile: String;
+begin
+  Result := False;
+#ifndef Win7
+  { The actual v1.3.0 installer did not ship installed.txt. Its Inno uninstall
+    executable and data file distinguish the installed release from its ZIP. }
+  if GetVersionNumbers(P + '\{#Exe}', VersionMS, VersionLS) and (VersionMS >= $00010004) then Exit;
+  if FindFirst(P + '\unins*.dat', Entry) then begin
+    try
+      repeat
+        DataFile := P + '\' + Entry.Name;
+        Exe := ChangeFileExt(DataFile, '.exe');
+        if ((Entry.Attributes and $10) = 0) and not Linked(DataFile) and
+           FileExists(Exe) and not Linked(Exe) then begin
+          Result := True;
+          Exit;
+        end;
+      until not FindNext(Entry);
+    finally
+      FindClose(Entry);
+    end;
+  end;
+#endif
+end;
+
 function InstalledApp(const P: String): Boolean;
 begin
-  Result := AppPresent(P) and EditionMatches(P) and FileExists(P + '\installed.txt') and
-    not Linked(P + '\installed.txt');
+  Result := False;
+  if not AppPresent(P) or not EditionMatches(P) then Exit;
+  if FileExists(P + '\installed.txt') then Result := not Linked(P + '\installed.txt')
+  else Result := LegacyInstallMarker(P);
 end;
 
 function RunningAppDir(): String;

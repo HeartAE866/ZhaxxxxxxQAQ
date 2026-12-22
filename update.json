@@ -5,25 +5,25 @@
   "name": "ZhaxxxxxxQAQ_Setup_v1.4.1.exe",
   "url": "https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.1/ZhaxxxxxxQAQ_Setup_v1.4.1.exe",
   "mirror_url": "https://ghfast.top/https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.1/ZhaxxxxxxQAQ_Setup_v1.4.1.exe",
-  "sha256": "024ff97f46aa9f323ce66e4f558b83fda953c1e9521ff45adda9bd2fd11b4ac8",
+  "sha256": "87e94be187c0235114bdc44229dca080d8a9868afbf4e69a9c8d8e7af4d33b59",
   "gitee_url": "https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.1/ZhaxxxxxxQAQ_Setup_v1.4.1.exe",
   "portable": {
     "name": "ZhaxxxxxxQAQ_Portable_v1.4.1.zip",
     "url": "https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.1/ZhaxxxxxxQAQ_Portable_v1.4.1.zip",
     "gitee_url": "https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.1/ZhaxxxxxxQAQ_Portable_v1.4.1.zip",
-    "sha256": "56a39b756f194376583fa8ca163d5a7b3ebffabc222f5ca952b56730c4da182d"
+    "sha256": "1847f6c4fed0b954749203772a4615ff057f1a3d54450ab97f77934ea770e3f7"
   },
   "win7": {
     "name": "ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.1.exe",
     "url": "https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.1-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.1.exe",
     "mirror_url": "https://ghfast.top/https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.1-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.1.exe",
-    "sha256": "07850785869e9ba131c8761b2ba7759d164fcd6cb28acfc94e051a32d1fffa77",
+    "sha256": "2aa693f9679a69eb0506406e1b52632d8f93d24681fe0831bab298eab61a34de",
     "gitee_url": "https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.1-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.1.exe",
     "portable": {
       "name": "ZhaxxxxxxQAQ_Win7_x64_Portable_v1.4.1.zip",
       "url": "https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.1-win7/ZhaxxxxxxQAQ_Win7_x64_Portable_v1.4.1.zip",
       "gitee_url": "https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.1-win7/ZhaxxxxxxQAQ_Win7_x64_Portable_v1.4.1.zip",
-      "sha256": "e247099cf92492463fb3766dec8a3454cf3d4516c3dc39b6a37e55e3ff8c8216"
+      "sha256": "db2d70d4a3bfff622405d94c63c69dbf20be6d6464304b80662478df7a3675dd"
     }
   },
   "body": "- 统一界面图标，随主题和缩放调整。\n- 检查和下载更新支持自动切换 Gitee。\n- 自动匹配系统和安装类型，便携版可直接下载 ZIP。\n- 程序直达支持多选添加和独立保存快捷方式，已有快捷方式可批量补存。\n- 按文件夹规则自定义主页分栏层级，支持预览、改名和同级拖动排序。\n- 右键普通分栏或吸顶标题，可直接创建对应事项、登记以往工作或导入项目。\n- 批量导入可统一指定时间、沿用文件夹创建时间或逐项调整，并预览目标分栏。\n- 数据管理支持批量重新归类，保留原目录、创建时间和提醒。\n- 安装版新增保留数据和完全卸载两种模式，默认保护工作项目与导出文件。\n- 修复了一些bug和兼容性问题。"

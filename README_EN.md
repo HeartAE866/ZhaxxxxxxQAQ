@@ -68,7 +68,7 @@ Download the installer from [Gitee Releases](https://gitee.com/HeartAE86/Zhaxxxx
 During install you can choose Simplified Chinese / English, pick the install path,
 and decide whether to create a desktop shortcut or enable auto-start.
 
-**If GitHub is unavailable:** use the direct Gitee file links above or [Gitee Releases](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases). These downloads do not require GitHub. Starting with v1.4.1, update checks and downloads automatically try Gitee when GitHub is unavailable. If an older client cannot access its update sources, download the matching package from Gitee and upgrade in place. The same manual upgrade applies to earlier v1.4.1 builds.
+**If GitHub is unavailable:** use the direct Gitee file links above or [Gitee Releases](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases). These downloads do not require GitHub. Starting with v1.4.1, update checks and downloads automatically try Gitee when GitHub is unavailable. If an older client cannot access its update sources, download the matching package from Gitee and upgrade in place.
 
 **Portable build**: a no-install `ZhaxxxxxxQAQ_Portable_v1.4.1.zip` is also provided —
 extract and run; data lives inside the extracted folder.

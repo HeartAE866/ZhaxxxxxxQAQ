@@ -183,7 +183,10 @@ def verify(edition, previous, old_portable=None):
                 package.extractall(target)
             if mode == "安装":
                 legacy_log(base, target, win7)
-                (target / "installed.txt").write_text("installed", encoding="ascii")
+                # Actual v1.3.0 setup lacks installed.txt; the uninstall pair
+                # is its installation evidence. Modern releases use the marker.
+                if previous != "1.3.0":
+                    (target / "installed.txt").write_text("installed", encoding="ascii")
             fixtures = {"config.json": '{"language":"zh","window":{"w":376}}',
                         "data/data.json": '{"items":[{"id":"old","type":"record","title":"旧事项"}]}',
                         "data/theme_assets/old.txt": "旧主题文件",

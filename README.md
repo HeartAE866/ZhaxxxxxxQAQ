@@ -15,7 +15,7 @@ A frameless, frosted-glass floating widget on your desktop: auto-created project
 
 ## v1.4.1 · 下载
 
-本版包含程序多选、规则分栏、批量归类、安全卸载、统一图标和 Gitee 更新回退。已安装早期 v1.4.1 的用户请先备份数据、退出托盘，再手动下载对应版本覆盖原目录。同版本号不会触发自动更新，请勿先卸载。[查看更新日志](docs/RELEASE_NOTES_v1.4.1.md)
+本版包含程序多选、规则分栏、批量归类、安全卸载、统一图标和 Gitee 更新回退。[查看更新日志](docs/RELEASE_NOTES_v1.4.1.md)
 
 | Windows 64 位系统 | 安装版 | 便携版 |
 | --- | --- | --- |
@@ -75,7 +75,7 @@ Download the installer from [Gitee Releases](https://gitee.com/HeartAE86/Zhaxxxx
 
 **If GitHub is unavailable:** use the direct Gitee file links above or [Gitee Releases](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases). These downloads do not require GitHub. Starting with v1.4.1 both checks and downloads can switch to Gitee. If an older client cannot reach its update sources, download the matching package once and upgrade in place without uninstalling.
 
-> Before upgrading, exit from the tray and back up your data and projects. If you already use an earlier v1.4.1 build, download the matching package and upgrade in place.
+> Before upgrading, exit from the tray and back up your data and projects. If automatic updating fails, download the matching package and upgrade in place. Do not uninstall first.
 
 ---
 
