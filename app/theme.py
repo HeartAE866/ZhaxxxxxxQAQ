@@ -199,10 +199,8 @@ QAbstractSpinBox::down-arrow {{
     border-left: 4px solid transparent; border-right: 4px solid transparent;
     border-top: 5px solid {text};
 }}
-QComboBox::drop-down {{ border: none; width: 22px; }}
-QComboBox::down-arrow {{ image: none; border-left: 4px solid transparent;
-    border-right: 4px solid transparent; border-top: 5px solid {text};
-    margin-right: 8px; }}
+QComboBox::drop-down, QDateTimeEdit::drop-down {{ border: none; width: 24px; }}
+QComboBox::down-arrow, QDateTimeEdit::down-arrow {{ image: none; border: none; }}
 QComboBox QAbstractItemView {{
     background-color: {rgba(bg_solid, 245)};
     border: 1px solid {border};
@@ -218,7 +216,7 @@ QMenu {{
     padding: 5px;
 }}
 QMenu::item {{
-    padding: 6px 24px 6px 20px;
+    padding: 6px 18px 6px 6px;
     border-radius: {r_small}px;
     margin: 1px 2px;
 }}

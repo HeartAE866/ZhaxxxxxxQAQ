@@ -11,7 +11,8 @@ from qt_compat import QT5
 from qt_compat.QtCore import (QBuffer, QByteArray, QIODevice, QObject, QRunnable, Qt,
                             QThreadPool, Signal, Slot)
 from qt_compat.QtGui import QImage, QImageReader, QPixmap, QPixmapCache
-from qt_compat.QtWidgets import QLabel, QStyle
+from qt_compat.QtWidgets import QLabel
+from icons import icon
 
 import core
 
@@ -147,8 +148,9 @@ class _Lookup(QObject):
 
 
 class ProgramIcon(QLabel):
-    def __init__(self, size=22):
+    def __init__(self, size=22, fallback_color="#518dc6"):
         super().__init__()
+        self.fallback_color = fallback_color
         self.setFixedSize(size, size)
         self.setAlignment(Qt.AlignCenter)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -162,7 +164,7 @@ class ProgramIcon(QLabel):
                 self._display(QPixmap.fromImage(image))
                 return
         path = os.path.normpath((path or "").strip().strip('"'))
-        self._display(self.style().standardIcon(QStyle.SP_ComputerIcon).pixmap(32, 32))
+        self._display(icon("desktop", self.fallback_color).pixmap(48, 48))
         if not os.path.isabs(path) or not path.lower().endswith((".exe", ".lnk")):
             return
         self._path = path

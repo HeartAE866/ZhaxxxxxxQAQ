@@ -9,14 +9,15 @@ from datetime import date, datetime, timedelta
 
 from qt_compat import global_point, local_y, run_qt
 from qt_compat.QtCore import QEvent, QPoint, QRect, Qt, QTimer
-from qt_compat.QtGui import QColor, QCursor, QFont, QFontMetrics, QGuiApplication, QPainter, QPolygon
+from qt_compat.QtGui import QCursor, QFont, QFontMetrics, QGuiApplication, QPainter
 from qt_compat.QtWidgets import (QFrame, QHBoxLayout, QLabel,
-                               QLineEdit, QPushButton, QScrollArea, QVBoxLayout,
+                               QPushButton, QScrollArea, QVBoxLayout,
                                QWidget)
 
 import core
 import theme as theme_mod
 from i18n import tr, current_lang
+from icons import IconButton, SearchField, Symbol, draw_icon, icon
 from program_icons import ProgramIcon
 from widgets import (BgFrame, CloseIconButton, CompactIconButton, Toast, styled_menu,
                      set_click_through, set_window_z_order,
@@ -28,11 +29,11 @@ WEEKDAYS_EN = ["Monday", "Tuesday", "Wednesday", "Thursday",
                "Friday", "Saturday", "Sunday"]
 
 
-class SearchEdit(QLineEdit):
+class SearchEdit(SearchField):
     """带主题色清空按钮，空白处仍可用于拖动主窗。"""
 
     def __init__(self):
-        super().__init__(placeholderText=tr("🔍 搜索…"))
+        super().__init__(placeholderText=tr("搜索…"))
         self.clear_button = CloseIconButton(self, objectName="ClearSearch")
         self.clear_button.setFixedSize(20, 20)
         self.clear_button.setFocusPolicy(Qt.NoFocus)
@@ -46,7 +47,7 @@ class SearchEdit(QLineEdit):
     def _show_clear(self, text):
         visible = bool(text)
         if self.clear_button.isVisibleTo(self) != visible:
-            self.setTextMargins(0, 0, 20 if visible else 0, 0)
+            self.setTextMargins(self.textMargins().left(), 0, 20 if visible else 0, 0)
             self.clear_button.setVisible(visible)
 
     def _clear(self):
@@ -77,7 +78,9 @@ class ReminderChip(QFrame):
         lay.addWidget(DragHandle(self), 0, Qt.AlignVCenter)
         self.when = core.parse_dt(item.get("remind_time"))
         time_txt = self.when.strftime("%m-%d %H:%M") if self.when else ""
-        full = f"⏰ {time_txt} {item['title']}"
+        self.bell = Symbol("bell")
+        lay.addWidget(self.bell, 0, Qt.AlignVCenter)
+        full = f"{time_txt} {item['title']}"
         self.lbl = QLabel(full)
         self.lbl.setWordWrap(True)
         self.overdue = None
@@ -94,6 +97,8 @@ class ReminderChip(QFrame):
             self.overdue = overdue
             color = self.t["high" if overdue else "text"]
             self.lbl.setStyleSheet(f"color:{color};")
+            self.bell.color = color
+            self.bell.update()
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
@@ -104,14 +109,12 @@ class ReminderChip(QFrame):
 
 
 # ---------------------------------------------------------------- 拖拽手柄
-class DragHandle(QLabel):
+class DragHandle(Symbol):
     def __init__(self, row):
-        super().__init__("≡")
+        super().__init__("grip", 14, row.t["done_text"])
         self.row = row
-        self.setFixedWidth(14)
         self.setCursor(Qt.SizeVerCursor)
         self.setToolTip(tr("拖拽排序"))
-        self.setStyleSheet(f"color:{row.t['done_text']};padding:0 1px;")
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
@@ -124,24 +127,21 @@ class DragHandle(QLabel):
         self.row.win._drag_end()
 
 
-class LaunchButton(QPushButton):
-    """用矢量三角形表示启动，避免主题字体缺少符号或绘制成彩色表情。"""
-
-    def __init__(self, color, path):
+class TargetButton(QPushButton):
+    """右侧入口统一点击区域，居中绘制，不参与文字排版。"""
+    def __init__(self, name, label, color, target=""):
         super().__init__(objectName="FlatButton")
+        self.symbol, self.color = name, color
         self.setFixedSize(24, 24)
-        self.setAccessibleName(tr("打开程序"))
-        self.setToolTip(tr("打开程序") + "\n" + path)
-        self.color = QColor(color)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAccessibleName(label)
+        self.setToolTip(label + "\n" + target if target else label)
 
     def paintEvent(self, event):
         super().paintEvent(event)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(self.color)
-        painter.drawPolygon(QPolygon([QPoint(8, 5), QPoint(19, 12), QPoint(8, 19)]))
-        painter.end()
+        p = QPainter(self)
+        draw_icon(p, self.symbol, self.color, self.width() / 2, self.height() / 2, 18)
+        p.end()
 
 
 # ---------------------------------------------------------------- 事项行
@@ -179,7 +179,7 @@ class ItemRow(QFrame):
             lay.addWidget(DragHandle(self), 0, Qt.AlignVCenter)
 
         if item["type"] == "program":
-            icon = ProgramIcon()
+            icon = ProgramIcon(fallback_color=t["text"])
             lay.addWidget(icon, 0, Qt.AlignVCenter)
             icon.set_source(target, item.get("program_icon"))
 
@@ -203,14 +203,14 @@ class ItemRow(QFrame):
         lay.addWidget(self.time_lbl, 0, Qt.AlignVCenter)
 
         if item["type"] == "program":
-            btn = LaunchButton(t["accent"], target)
+            btn = TargetButton("play", tr("打开程序"), t["accent"], target)
             btn.clicked.connect(lambda: self.win.app.open_program(self.item))
+        elif item["type"] == "link":
+            btn = TargetButton("globe", tr("打开网址"), t["accent"])
+            btn.clicked.connect(lambda: self.win.app.open_link(self.item))
         else:
-            link = item["type"] == "link"
-            btn = QLabel("🌐" if link else "📁")
-            btn.setToolTip(tr("打开网址") if link else tr("打开工作目录"))
-            btn.mousePressEvent = self._open_target
-        btn.setCursor(Qt.PointingHandCursor)
+            btn = TargetButton("folder", tr("打开工作目录"), t["accent"])
+            btn.clicked.connect(lambda: self.win.app.open_folder_flow(self.item))
         lay.addWidget(btn, 0, Qt.AlignVCenter)
 
         self.refresh_soft()
@@ -302,13 +302,6 @@ class ItemRow(QFrame):
     def mouseDoubleClickEvent(self, e):
         self.win.app.show_detail(self.item)
 
-    def _open_target(self, event):
-        if event.button() == Qt.LeftButton:
-            if self.item["type"] == "link":
-                self.win.app.open_link(self.item)
-            else:
-                self.win.app.open_folder_flow(self.item)
-
     def contextMenuEvent(self, e):
         self.win.clear_highlight()
         self.win.app.item_context_menu(self.item, e.globalPos())
@@ -330,6 +323,10 @@ class GroupHeader(QFrame):
         self.setCursor(Qt.PointingHandCursor)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(24, 3, 4, 3)
+        symbol = {"recur": "repeat", "link": "link", "program": "play"}.get(key)
+        if symbol:
+            lay.setSpacing(5)
+            lay.addWidget(Symbol(symbol, 16, win.t["text"]))
         self.title = QLabel(title)
         self.title.setStyleSheet("font-weight:bold;")
         lay.addWidget(self.title)
@@ -337,15 +334,9 @@ class GroupHeader(QFrame):
 
     def paintEvent(self, event):
         super().paintEvent(event)
-        # 固定尺寸的矢量箭头，避免 Windows 把收起符号替换成彩色表情。
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(self.win.t["text"]))
-        painter.translate(11, self.height() // 2)
-        if self.win.is_group_open(self.key):
-            painter.rotate(90)
-        painter.drawPolygon(QPolygon([QPoint(-3, -5), QPoint(4, 0), QPoint(-3, 5)]))
+        name = "down" if self.win.is_group_open(self.key) else "right"
+        draw_icon(painter, name, self.win.t["text"], 12, self.height() / 2, 16)
         painter.end()
 
     def mousePressEvent(self, e):
@@ -439,7 +430,7 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         hl = QHBoxLayout(self.header)
         hl.setContentsMargins(0, 0, 0, 0)
         hl.setSpacing(6)
-        self.btn_huo = QPushButton(tr("⚡ 来活了"), objectName="AccentButton")
+        self.btn_huo = IconButton("bolt", tr("来活了"), objectName="AccentButton")
         self.btn_huo.setToolTip(tr("快速记录工作 / 登记以往工作"))
         self.btn_huo.clicked.connect(lambda: self.app.quick_record_menu())
         hl.addWidget(self.btn_huo)
@@ -448,8 +439,7 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
                                     timeout=self._apply_search)
         self.search.textChanged.connect(self._search_changed)
         hl.addWidget(self.search, 1)
-        self.btn_min = CompactIconButton(objectName="CompactButton", fixedWidth=30,
-                                         text=self.t.get("text", "#e8e8f0"))
+        self.btn_min = CompactIconButton(objectName="CompactButton", fixedWidth=30)
         self.btn_min.setFixedHeight(28)
         self.btn_min.setToolTip(tr("最小化到紧凑模式"))
         self.btn_min.clicked.connect(lambda: self.app.toggle_compact(None))
@@ -464,7 +454,7 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         self.reminder_lay = QVBoxLayout()
         self.reminder_lay.setSpacing(4)
         rp_lay.addLayout(self.reminder_lay, 1)
-        btn_rm = QPushButton(tr("＋ 添加提醒"), objectName="FlatButton")
+        btn_rm = IconButton("plus", tr("添加提醒"), objectName="FlatButton")
         btn_rm.setToolTip(tr("添加提醒（到点提醒你做什么事，不绑定文件夹）"))
         btn_rm.clicked.connect(lambda: self.app.add_reminder())
         rp_lay.addWidget(btn_rm)
@@ -731,8 +721,6 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         palette = self._row_palette()
         rebuild = previous is not self.t or self._row_colors != palette
         self._row_colors = palette
-        self.btn_min._line = self.t.get("text", "#e8e8f0")   # 紧凑按钮线条色随主题刷新
-        self.btn_min.update()
         self._style_clock()
         self._apply_corners()
         self.apply_diy_bg((self.app.config.get("theme") or {}).get("diy_bg"))
@@ -922,7 +910,7 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
 
     def _update_compact_text(self):
         parts = self._compact_parts()
-        text = "\n".join(parts) if parts else tr("✨ 暂无信息，点击展开")
+        text = "\n".join(parts) if parts else tr("暂无信息，点击展开")
         if text != getattr(self, "_last_compact_text", None):
             self._last_compact_text = text
             self.compact_lbl.setText(text)
@@ -1029,9 +1017,9 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
                 lay = self._add_group(ylay, key, tr("{m}月").format(m=month), ykey)
                 self._add_rows(lay, key, self._sorted_items(months[year][month], False))
         if recurs:
-            self._add_section("recur", tr("🔁 循环任务"), recurs)
+            self._add_section("recur", tr("循环任务"), recurs)
         if links:
-            self._add_section("link", tr("🔗 网址直达"), links)
+            self._add_section("link", tr("网址直达"), links)
         if programs:
             self._add_section("program", tr("程序直达"), programs)
         self.content_lay.addStretch()
@@ -1116,7 +1104,7 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
             has_reminders |= visible
         self.reminder_panel.setVisible(has_reminders)
         self._hint.setText(tr("没有匹配的事项") if query else
-                           tr("✨ 暂无事项\n\n点击上方「⚡ 来活了」快速记录工作或添加循环任务"))
+                           tr("暂无事项\n\n点击上方「来活了」快速记录工作或添加循环任务"))
         self._hint.setVisible(not matched and not has_reminders)
         self.content_lay.activate()
         self._schedule_index()
@@ -1171,17 +1159,17 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
             title = header.title.text()
             if header.parent_key:
                 year = self._group_headers[header.parent_key].title.text()
-                title = f"{year}  ›  {title}"
+                title = f"{year}  /  {title}"
             self.sticky.setToolTip(tr("收起「{group}」").format(group=title))
             # 窄窗口优先保留完整年月，避免把区分月份的末尾文字省略掉。
             font = QFont(header.title.font())
-            text = "▼  " + title
-            width = max(1, viewport.width() - 20)
-            needed = QFontMetrics(font).horizontalAdvance(text)
+            self.sticky.setIcon(icon("down", self.t["text"]))
+            width = max(1, viewport.width() - 38)
+            needed = QFontMetrics(font).horizontalAdvance(title)
             if needed > width:
                 font.setPointSize(max(8, int(font.pointSizeF() * (width - 6) / needed)))
             self.sticky.setFont(font)
-            self.sticky.setText(QFontMetrics(font).elidedText(text, Qt.ElideMiddle, width))
+            self.sticky.setText(QFontMetrics(font).elidedText(title, Qt.ElideMiddle, width))
             self._sticky_key = key
         # 下一个组头从下方将旧标题推出，不遮挡新组头。吸顶条不参与内容布局。
         y = 0
@@ -1274,7 +1262,8 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         if not menu.isEmpty():
             menu.addSeparator()
         for expanded, text in ((False, tr("全部收起")), (True, tr("全部展开"))):
-            action = menu.addAction(text)
+            name = "expand" if expanded else "collapse"
+            action = menu.addAction(icon(name, self.t["text"]), text)
             action.setEnabled(bool(self._group_headers))
             action.triggered.connect(lambda checked=False, state=expanded: self.set_all_groups(state))
 
@@ -1287,7 +1276,8 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         menu = styled_menu(self)
         if key in self._group_headers:
             label = tr("收起此分栏") if self.is_group_open(key) else tr("展开此分栏")
-            menu.addAction(label).triggered.connect(lambda: self.toggle_group(key))
+            name = "down" if self.is_group_open(key) else "right"
+            menu.addAction(icon(name, self.t["text"]), label).triggered.connect(lambda: self.toggle_group(key))
         self.add_group_actions(menu)
         run_qt(menu, global_pos)
         menu.deleteLater()

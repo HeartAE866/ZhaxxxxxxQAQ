@@ -60,12 +60,17 @@ def verify(home, release, edition):
         assert core.APP_VERSION == "1.3.0"
     else:
         assert updater.QT5 == (edition == "win7")
-        core.APP_VERSION = "1.3.0"  # 让新客户端也走完整升级分支
+        if "v" + core.APP_VERSION == manifest["tag"]:
+            core.APP_VERSION = "1.4.0"  # 当前代码也走完整升级分支，旧客户端保留原版本。
 
     def request(url):
+        if url in (getattr(updater, "GITEE_JSON", None), getattr(updater, "GITEE_CONTENTS", None)):
+            if source == "gitee":
+                return manifest
+            raise OSError("test legacy mirror only")
         if url == updater.MIRROR_JSON:
             return manifest
-        if source == "mirror":
+        if source in ("mirror", "gitee"):
             raise OSError("offline")
         if url == updater.API_URL:
             return fixtures[channels[0]["tag_name"]]
@@ -73,12 +78,21 @@ def verify(home, release, edition):
         return fixtures[url.split("/")[-1]]
 
     def download(req, **kwargs):
+        transfers.append(req.full_url)
+        if source == "attachment" and req.full_url == section["url"]:
+            raise TimeoutError("GitHub attachment unavailable")
         assert payloads[req.full_url].name == expected
         file = io.BytesIO(payloads[req.full_url].read_bytes())
         file.headers = {"Content-Length": str(file.getbuffer().nbytes)}
+        file.geturl = lambda: req.full_url
         return file
 
-    for source in ("github", "mirror"):
+    sources = ["github", "mirror"]
+    if hasattr(updater, "GITEE_JSON"):
+        sources.extend(["gitee", "attachment"])
+        payloads[section["gitee_url"]] = release / expected
+    for source in sources:
+        transfers = []
         with patch.object(updater, "_fetch_json", side_effect=request), \
                 patch.object(updater.UpdateCheck, "run", updater.UpdateCheck._work), \
                 patch.object(updater.UpdateDownload, "run", updater.UpdateDownload._work), \
@@ -88,10 +102,12 @@ def verify(home, release, edition):
             button.click()
             qt.processEvents()
             dialog, = [w for w in qt.topLevelWidgets() if isinstance(w, updater.UpdateDialog) and w.isVisible()]
-            assert dialog.name == expected and dialog.url == section["mirror_url" if source == "mirror" else "url"]
+            field = {"mirror": "mirror_url", "gitee": "gitee_url"}.get(source, "url")
+            assert dialog.name == expected and dialog.url == section[field]
             next(b for b in dialog.findChildren(QPushButton) if b.text() == "立即更新").click()
             qt.processEvents()
             launch.assert_called_once()
+            assert transfers == [section[field]] + ([section["gitee_url"]] if source == "attachment" else [])
             params = launch.call_args.args[0]
             target = Path(params[0])
             assert home in target.parents and target.name == expected and "/VERYSILENT" in params

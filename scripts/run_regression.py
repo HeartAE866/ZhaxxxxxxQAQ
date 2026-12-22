@@ -17,7 +17,8 @@ def run():
     failures = []
     scripts = sorted(p for stage in ("beta", "rc")
                      for p in (ROOT / "scripts").glob(f"test_{stage}[0-9]*.py"))
-    names = [p.name for p in scripts] + ["test_release.py"] + [f"test_{name}.py" for name in LEGACY]
+    names = [p.name for p in scripts] + ["test_release.py", "test_gitee.py", "test_icons.py"]
+    names.extend(f"test_{name}.py" for name in LEGACY)
     with TemporaryDirectory(prefix="回归 ") as tmp:
         folder = Path(tmp)
         for source in ("app", "resources", "scripts"):

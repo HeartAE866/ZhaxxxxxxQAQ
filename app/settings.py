@@ -11,7 +11,7 @@ import shutil
 import uuid
 
 from qt_compat import QT5, block_signals, font_families, run_qt
-from qt_compat.QtCore import QTimer, Qt
+from qt_compat.QtCore import QSize, QTimer, Qt
 from qt_compat.QtGui import QColor, QGuiApplication, QPixmap
 from qt_compat.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog,
                                QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
@@ -24,11 +24,12 @@ from qt_compat.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog,
 import core
 import theme as theme_mod
 import updater
-from i18n import tr
+from i18n import current_lang, tr
+from icons import IconButton, IconList, SearchField
 from folder_help import FolderGuide, HelpButton
 from widgets import (FramelessDialog, ColorDialog, ConfirmDialog, HotkeyEdit,
                      Toast, combo_text, rounded_pixmap, BgFrame, CountdownDialog,
-                     FolderCombo, InputDialog)
+                     ComboBox, InputDialog)
 
 MAIN_COLOR_ITEMS = [
     ("bg", "主背景色", True), ("text", "文字颜色", False),
@@ -68,7 +69,7 @@ class SettingsWindow(FramelessDialog):
     def goto_folder_page(self):
         """定位到「文件夹」页（父目录设置入口）。"""
         for i in range(self.nav.count()):
-            if self.nav.item(i).text() == tr("📁 文件夹"):
+            if self.nav.item(i).text() == tr("文件夹"):
                 self.nav.setCurrentRow(i)
                 break
 
@@ -94,7 +95,8 @@ class SettingsWindow(FramelessDialog):
         self.finished.connect(self._flush_theme)
 
         row = QHBoxLayout()
-        self.nav = QListWidget(fixedWidth=130)
+        self.nav = IconList(fixedWidth=130 if current_lang() == "zh" else 172)
+        self.nav.setIconSize(QSize(18, 18))
         self.nav.setUniformItemSizes(True)
         self.nav.setWordWrap(False)
         self.nav.setSpacing(2)
@@ -155,14 +157,14 @@ class SettingsWindow(FramelessDialog):
         lay.setAlignment(Qt.AlignTop)
         # 内容较多，放入滚动区，支持滑条/滚轮向下查看；横向可滚动避免文字超出
         scroll = self._wrap_scroll(w)
-        self.nav.addItem(tr("🎨 个性化"))
+        self.nav.add_icon_item("palette", tr("个性化"))
         self.pages.addWidget(scroll)
 
         # 美化对象：桌面应用主题 / 设置栏主题（按钮式，选中高亮明显）
         # ---- 语言（切换后重启生效）
         lrow = QHBoxLayout()
         lrow.addWidget(QLabel(tr("语言")))
-        self.lang_combo = QComboBox()
+        self.lang_combo = ComboBox()
         self.lang_combo.addItem("简体中文", "zh")
         self.lang_combo.addItem("English", "en")
         self.lang_combo.setCurrentIndex(
@@ -173,11 +175,11 @@ class SettingsWindow(FramelessDialog):
 
         trow0 = QHBoxLayout()
         trow0.addWidget(QLabel(tr("美化对象")))
-        self.rb_main_theme = QPushButton(tr("🖥 桌面应用主题"), checkable=True,
+        self.rb_main_theme = IconButton("desktop", tr("桌面应用主题"), checkable=True,
                                          objectName="ThemeToggle")
-        self.rb_settings_theme = QPushButton(tr("⚙ 设置栏主题"), checkable=True,
+        self.rb_settings_theme = IconButton("settings", tr("设置栏主题"), checkable=True,
                                              objectName="ThemeToggle")
-        self.rb_compact_theme = QPushButton(tr("⏱ 紧凑模式主题"), checkable=True,
+        self.rb_compact_theme = IconButton("clock", tr("紧凑模式主题"), checkable=True,
                                             objectName="ThemeToggle")
         self._theme_group = QButtonGroup(self)
         self._theme_group.setExclusive(True)
@@ -215,7 +217,7 @@ class SettingsWindow(FramelessDialog):
         # 字体
         frow = QHBoxLayout()
         frow.addWidget(QLabel(tr("界面字体")))
-        self.font_combo = QComboBox()
+        self.font_combo = ComboBox()
         self.font_combo.addItems(font_families())
         self.font_combo.currentTextChanged.connect(
             lambda name: self._set_style_value("font_family", name))
@@ -299,7 +301,7 @@ class SettingsWindow(FramelessDialog):
         tbar.setContentsMargins(0, 0, 0, 0)
         tbar.addWidget(QLabel(tr("主题（保存桌面+设置栏+紧凑全部设置）")))
         trow = QHBoxLayout()
-        self.theme_combo = QComboBox()
+        self.theme_combo = ComboBox()
         self._refresh_theme_combo()
         self.theme_combo.activated.connect(self._load_theme)
         trow.addWidget(self.theme_combo, 1)
@@ -848,7 +850,7 @@ class SettingsWindow(FramelessDialog):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setAlignment(Qt.AlignTop)
-        self.nav.addItem(tr("📁 文件夹"))
+        self.nav.add_icon_item("folder", tr("文件夹"))
         scroll = self._wrap_scroll(w)
         self.pages.addWidget(scroll)
 
@@ -871,7 +873,7 @@ class SettingsWindow(FramelessDialog):
         btn_open = QPushButton(tr("打开父目录"), objectName="OpenBase")
         btn_open.clicked.connect(self._open_base)
         actions.addWidget(btn_open)
-        self.import_projects = QPushButton(tr("批量导入项目…"), objectName="AccentButton")
+        self.import_projects = IconButton("folder", tr("批量导入项目…"), objectName="AccentButton")
         self.import_projects.clicked.connect(self._import_projects)
         actions.addWidget(self.import_projects)
         actions.addWidget(self._help_button("import"))
@@ -885,12 +887,12 @@ class SettingsWindow(FramelessDialog):
         rrow = QHBoxLayout()
         rrow.addWidget(QLabel(tr("生成规则")))
         rrow.addWidget(self._help_button("rules"))
-        self.rule_combo = FolderCombo()
+        self.rule_combo = ComboBox()
         self.rule_combo.currentIndexChanged.connect(self._rule_combo_changed)
         rrow.addWidget(self.rule_combo, 1)
-        for text, fn in [("＋ 新建", self._add_rule), ("重命名", self._rename_rule),
-                         ("删除", self._delete_rule)]:
-            b = QPushButton(tr(text))
+        for name, text, fn in [("plus", "新建", self._add_rule), ("edit", "重命名", self._rename_rule),
+                         ("trash", "删除", self._delete_rule)]:
+            b = IconButton(name, tr(text))
             b.clicked.connect(fn)
             rrow.addWidget(b)
         lay.addLayout(rrow)
@@ -922,11 +924,11 @@ class SettingsWindow(FramelessDialog):
         lay.addWidget(self.rule_tree, 1)
 
         brow = QHBoxLayout()
-        for text, fn in [("＋ 添加层级", self._add_rule_level),
-                         ("▲ 上移", lambda: self._move_rule_level(-1)),
-                         ("▼ 下移", lambda: self._move_rule_level(1)),
-                         ("删除层级", self._remove_rule_level)]:
-            b = QPushButton(tr(text))
+        for name, text, fn in [("plus", "添加层级", self._add_rule_level),
+                         ("up", "上移", lambda: self._move_rule_level(-1)),
+                         ("move_down", "下移", lambda: self._move_rule_level(1)),
+                         ("trash", "删除层级", self._remove_rule_level)]:
+            b = IconButton(name, tr(text))
             b.clicked.connect(fn)
             brow.addWidget(b)
         lay.addLayout(brow)
@@ -948,12 +950,12 @@ class SettingsWindow(FramelessDialog):
         self.folder_list.setSelectionMode(QListWidget.ExtendedSelection)  # 支持批量
         lay.addWidget(self.folder_list)
         brow2 = QHBoxLayout()
-        for text, fn in [("＋ 新建", self._add_custom_folder),
-                         ("重命名", self._rename_custom_folder),
-                         ("移除", self._remove_custom_folder),
-                         ("批量移除", self._remove_custom_folders),
-                         ("打开", self._open_custom_folder)]:
-            b = QPushButton(tr(text))
+        for name, text, fn in [("plus", "新建", self._add_custom_folder),
+                         ("edit", "重命名", self._rename_custom_folder),
+                         ("minus", "移除", self._remove_custom_folder),
+                         ("trash", "批量移除", self._remove_custom_folders),
+                         ("folder", "打开", self._open_custom_folder)]:
+            b = IconButton(name, tr(text))
             b.clicked.connect(fn)
             brow2.addWidget(b)
         lay.addLayout(brow2)
@@ -1242,7 +1244,7 @@ class SettingsWindow(FramelessDialog):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setAlignment(Qt.AlignTop)
-        self.nav.addItem(tr("⏰ 提醒"))
+        self.nav.add_icon_item("bell", tr("提醒"))
         scroll = self._wrap_scroll(w)
         self.pages.addWidget(scroll)
 
@@ -1282,10 +1284,10 @@ class SettingsWindow(FramelessDialog):
             _hh, _mm = int(_hh), int(_mm)
         except Exception:
             _hh, _mm = 18, 0
-        self.off_hour = QComboBox()
+        self.off_hour = ComboBox()
         self.off_hour.addItems([f"{i:02d}" for i in range(24)])
         self.off_hour.setCurrentIndex(_hh)
-        self.off_min = QComboBox()
+        self.off_min = ComboBox()
         self.off_min.addItems([f"{i:02d}" for i in range(60)])
         self.off_min.setCurrentIndex(_mm)
         owrow.addWidget(self.off_hour)
@@ -1295,7 +1297,7 @@ class SettingsWindow(FramelessDialog):
 
         offrow = QHBoxLayout()
         offrow.addWidget(QLabel(tr("倒计时格式")))
-        self.off_format = QComboBox()
+        self.off_format = ComboBox()
         for text, v in [("按秒", "sec"), ("按分", "min"), ("按时", "hour")]:
             self.off_format.addItem(tr(text), v)
         self.off_format.setCurrentIndex(
@@ -1349,7 +1351,7 @@ class SettingsWindow(FramelessDialog):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setAlignment(Qt.AlignTop)
-        self.nav.addItem(tr("⌨ 快捷键"))
+        self.nav.add_icon_item("keyboard", tr("快捷键"))
         scroll = self._wrap_scroll(w)
         self.pages.addWidget(scroll)
 
@@ -1394,18 +1396,18 @@ class SettingsWindow(FramelessDialog):
     def _page_data(self):
         w = QWidget()
         lay = QVBoxLayout(w)
-        self.nav.addItem(tr("🗄 数据管理"))
+        self.nav.add_icon_item("data", tr("数据管理"))
         scroll = self._wrap_scroll(w)
         self.pages.addWidget(scroll)
 
         # 搜索 + 筛选
         row = QHBoxLayout()
-        self.data_search = QLineEdit(placeholderText=tr("🔍 搜索全部事项…"))
+        self.data_search = SearchField(placeholderText=tr("搜索全部事项…"))
         self._data_timer = QTimer(self, singleShot=True, interval=150,
                                   timeout=self._reload_data_list)
         self.data_search.textChanged.connect(lambda _: self._data_timer.start())
         row.addWidget(self.data_search, 1)
-        self.data_type = QComboBox()
+        self.data_type = ComboBox()
         self.data_type.addItem(tr("全部类型"), None)
         for kind in core.TYPE_NAMES:
             self.data_type.addItem(core.type_name(kind), kind)
@@ -1418,11 +1420,11 @@ class SettingsWindow(FramelessDialog):
         lay.addWidget(self.data_list, 1)
 
         brow = QHBoxLayout()
-        for text, fn in [("导出选中", lambda: self._export(False)),
-                         ("导出全部", lambda: self._export(True)),
-                         ("导入…", self._import),
-                         ("🗑 删除选中", self._delete_selected)]:
-            b = QPushButton(tr(text))
+        for name, text, fn in [("up", "导出选中", lambda: self._export(False)),
+                         ("up", "导出全部", lambda: self._export(True)),
+                         ("move_down", "导入…", self._import),
+                         ("trash", "删除选中", self._delete_selected)]:
+            b = IconButton(name, tr(text))
             b.clicked.connect(fn)
             brow.addWidget(b)
         lay.addLayout(brow)
@@ -1430,11 +1432,11 @@ class SettingsWindow(FramelessDialog):
         # 循环任务完成历史
         lay.addWidget(QLabel(tr("循环任务完成历史")))
         hrow = QHBoxLayout()
-        self.recur_combo = QComboBox()
+        self.recur_combo = ComboBox()
         self.recur_combo.currentIndexChanged.connect(self._reload_recur_history)
         hrow.addWidget(self.recur_combo, 1)
         lay.addLayout(hrow)
-        self.recur_history = QListWidget(maximumHeight=100)
+        self.recur_history = IconList(maximumHeight=100)
         lay.addWidget(self.recur_history)
 
         # 标签管理
@@ -1447,7 +1449,7 @@ class SettingsWindow(FramelessDialog):
         lay.addSpacing(14)
         rrow = QHBoxLayout()
         rrow.addStretch()
-        btn_reset = QPushButton(tr("♻ 恢复出厂设置"))
+        btn_reset = IconButton("restart", tr("恢复出厂设置"))
         btn_reset.setStyleSheet(
             "color:#e5484d;border:1px solid rgba(229,72,77,150);"
             "background-color:rgba(229,72,77,25);")
@@ -1534,7 +1536,7 @@ class SettingsWindow(FramelessDialog):
         it = self.app.store.find(iid) if iid else None
         if it:
             for h in sorted(it.get("completed_instances", []), reverse=True):
-                self.recur_history.addItem(f"✔ {h}")
+                self.recur_history.add_icon_item("check", str(h))
             if not it.get("completed_instances"):
                 self.recur_history.addItem(tr("（暂无完成记录）"))
 
@@ -1661,12 +1663,12 @@ class SettingsWindow(FramelessDialog):
     def _page_logs(self):
         w = QWidget()
         lay = QVBoxLayout(w)
-        self.nav.addItem(tr("📜 日志"))
+        self.nav.add_icon_item("notes", tr("日志"))
         scroll = self._wrap_scroll(w)
         self.pages.addWidget(scroll)
 
         row = QHBoxLayout()
-        self.log_combo = QComboBox()
+        self.log_combo = ComboBox()
         self.log_combo.addItems([tr("运行日志 app.log"), tr("错误日志 error.log")])
         self.log_combo.currentIndexChanged.connect(self._reload_log)
         row.addWidget(self.log_combo)
@@ -1715,6 +1717,9 @@ class SettingsWindow(FramelessDialog):
     def _upd_check_changed(self, v):
         self.app.config.set("update", "check", bool(v))
 
+    def show_update_source(self, source):
+        self.upd_source_lbl.setText(tr("最近使用的更新源：{source}").format(source=updater.source_name(source)))
+
     def _show_changelog(self):
         d = updater.ChangelogDialog(self, self.t, core.APP_VERSION)
         self._changelog_dialog = d              # 持有引用防止回收
@@ -1725,7 +1730,7 @@ class SettingsWindow(FramelessDialog):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setAlignment(Qt.AlignTop)
-        self.nav.addItem(tr("📄 关于"))
+        self.nav.add_icon_item("info", tr("关于"))
         scroll = self._wrap_scroll(w)
         self.pages.addWidget(scroll)
 
@@ -1742,11 +1747,8 @@ class SettingsWindow(FramelessDialog):
         edition = tr("Win7 兼容版") if QT5 else tr("标准版")
         lay.addWidget(QLabel(
             tr("当前版本：{v}").format(v=f"v{core.APP_VERSION} · {edition} (x64)")))
-        # 更新源标识（GitHub 不可达时自动切换国内镜像）
-        src = self.app.config.get("update", "last_source", default="")
-        src_txt = tr("当前更新源：国内镜像") if src == "mirror" \
-            else tr("当前更新源：GitHub")
-        self.upd_source_lbl = QLabel(src_txt)
+        self.upd_source_lbl = QLabel()
+        self.show_update_source(self.app.config.get("update", "last_source", default=""))
         self.upd_source_lbl.setStyleSheet(
             f"color:{theme_mod.rgba(self.t['text'], 170)};")
         lay.addWidget(self.upd_source_lbl)
@@ -1764,7 +1766,7 @@ class SettingsWindow(FramelessDialog):
         urow.addWidget(btn_check)
         urow.addStretch()
         lay.addLayout(urow)
-        unote = QLabel(tr("国内镜像：GitHub 无法访问时自动切换，无需科学上网即可更新"))
+        unote = QLabel(tr("检查版本或下载失败时，会自动尝试 Gitee 和备用镜像。"))
         unote.setWordWrap(True)
         unote.setStyleSheet(f"color:{theme_mod.rgba(self.t['text'], 140)};font-size:8pt;")
         lay.addWidget(unote)

@@ -18,6 +18,7 @@ import theme as theme_mod
 from core import log
 from desktop import DesktopResident
 from i18n import tr
+from icons import icon
 from hotkeys import HotkeyPoller
 from main_window import FloatWindow
 from reminders import ReminderQueue
@@ -136,7 +137,14 @@ class App(QObject):
                 Toast.show_text(tr("未能获取适用的更新信息，请稍后重试。"))
             return
         tag, url, name, body, digest, source = res
-        self.config.set("update", "last_source", source)
+
+        def remember_source(value):
+            self.config.set("update", "last_source", value)
+            window = getattr(self, "settings_win", None)
+            if window is not None:
+                window.show_update_source(value)
+
+        remember_source(source)
         if updater.version_tuple(tag) <= updater.version_tuple(core.APP_VERSION):
             if manual:
                 Toast.show_text(tr("已是最新版本"))
@@ -146,6 +154,7 @@ class App(QObject):
         self._update_nagged = True
         log.info(f"发现新版本: {tag}（来源: {source}）")
         self._update_dialog = d = updater.UpdateDialog(self.win, self.t, tag, url, name, body, digest)
+        d.downloaded_from.connect(remember_source)
         d.ignored.connect(
             lambda: self.config.set("update", "ignored_version", tag))
         d.install_requested.connect(self.quit)
@@ -163,13 +172,15 @@ class App(QObject):
 
     def _rebuild_menu(self):
         m = self.menu
+        self._tray_color = self.t["text"]
         m.clear()
         wcfg = self.config.get("window", default={})
 
-        act_show = m.addAction(tr("隐藏主界面") if self.win.isVisible() else tr("显示主界面"))
+        label = tr("隐藏主界面") if self.win.isVisible() else tr("显示主界面")
+        act_show = m.addAction(icon("eye", self.t["text"]), label)
         act_show.triggered.connect(self.toggle_visible)
         m.addSeparator()
-        m.addAction(tr("⚡ 来活了")).triggered.connect(self.quick_record_menu)
+        m.addAction(icon("bolt", self.t["text"]), tr("来活了")).triggered.connect(self.quick_record_menu)
         m.addSeparator()
 
         def chk(text, key, fn):
@@ -187,9 +198,9 @@ class App(QObject):
         desktop.setChecked(desktop.isEnabled() and wcfg.get("desktop_resident", True))
         chk("鼠标穿透", "click_through", self.set_click_through)
         m.addSeparator()
-        m.addAction(tr("⚙ 设置  Ctrl+Shift+Z+X")).triggered.connect(self.show_settings)
-        m.addAction(tr("↻ 重启应用")).triggered.connect(self.restart)
-        m.addAction(tr("退出程序")).triggered.connect(self.quit)
+        m.addAction(icon("settings", self.t["text"]), tr("设置  Ctrl+Shift+Z+X")).triggered.connect(self.show_settings)
+        m.addAction(icon("restart", self.t["text"]), tr("重启应用")).triggered.connect(self.restart)
+        m.addAction(icon("power", self.t["text"]), tr("退出程序")).triggered.connect(self.quit)
 
     def _tray_activated(self, reason):
         if reason == QSystemTrayIcon.DoubleClick:
@@ -248,17 +259,17 @@ class App(QObject):
     def quick_record_menu(self):
         """“来活了”：添加待办、登记以往工作或循环任务。"""
         m = styled_menu(self.win)
-        m.addAction(tr("🚀 开始新工作")).triggered.connect(
+        m.addAction(icon("plus", self.t["text"]), tr("开始新工作")).triggered.connect(
             lambda: self.add_item("todo"))
-        m.addAction(tr("🕐 登记以往工作（选择时间）")).triggered.connect(
+        m.addAction(icon("clock", self.t["text"]), tr("登记以往工作（选择时间）")).triggered.connect(
             lambda: self.quick_record(True))
-        m.addAction(tr("🔁 添加循环任务")).triggered.connect(
+        m.addAction(icon("repeat", self.t["text"]), tr("添加循环任务")).triggered.connect(
             lambda: self.add_item("recur"))
-        m.addAction(tr("🔗 添加网址直达")).triggered.connect(
+        m.addAction(icon("link", self.t["text"]), tr("添加网址直达")).triggered.connect(
             lambda: self.add_item("link"))
-        m.addAction(tr("▶ 添加程序直达")).triggered.connect(
+        m.addAction(icon("play", self.t["text"]), tr("添加程序直达")).triggered.connect(
             lambda: self.add_item("program"))
-        m.addAction(tr("⏰ 添加提醒")).triggered.connect(
+        m.addAction(icon("bell", self.t["text"]), tr("添加提醒")).triggered.connect(
             lambda: self.add_reminder())
         run_qt(m, QCursor.pos())
         m.deleteLater()
@@ -278,11 +289,11 @@ class App(QObject):
 
     def reminder_context_menu(self, item: dict, gpos):
         m = styled_menu(self.win)
-        m.addAction(tr("✏ 编辑")).triggered.connect(lambda: self.edit_reminder(item))
-        m.addAction(tr("✔ 标记完成")).triggered.connect(
+        m.addAction(icon("edit", self.t["text"]), tr("编辑")).triggered.connect(lambda: self.edit_reminder(item))
+        m.addAction(icon("check", self.t["text"]), tr("标记完成")).triggered.connect(
             lambda: self._complete_reminder(item))
         m.addSeparator()
-        m.addAction(tr("🗑 删除")).triggered.connect(
+        m.addAction(icon("trash", self.t["text"]), tr("删除")).triggered.connect(
             lambda: self._delete_reminder(item))
         self.win.add_group_actions(m)
         run_qt(m, gpos)
@@ -344,25 +355,26 @@ class App(QObject):
 
     def item_context_menu(self, item: dict, gpos):
         m = styled_menu(self.win)
-        m.addAction(tr("📋 详情")).triggered.connect(lambda: self.show_detail(item))
-        m.addAction(tr("✏ 编辑")).triggered.connect(lambda: self.edit_item(item))
+        m.addAction(icon("notes", self.t["text"]), tr("详情")).triggered.connect(lambda: self.show_detail(item))
+        m.addAction(icon("edit", self.t["text"]), tr("编辑")).triggered.connect(lambda: self.edit_item(item))
         if item["type"] == "todo":
-            text = tr("↩ 取消完成") if item.get("done") else tr("✔ 标记完成")
-            m.addAction(text).triggered.connect(lambda: self._toggle_todo(item))
+            text = tr("取消完成") if item.get("done") else tr("标记完成")
+            name = "undo" if item.get("done") else "check"
+            m.addAction(icon(name, self.t["text"]), text).triggered.connect(lambda: self._toggle_todo(item))
         if item["type"] == "recur" and core.pending_instance(item):
-            m.addAction(tr("✔ 完成当期")).triggered.connect(
+            m.addAction(icon("check", self.t["text"]), tr("完成当期")).triggered.connect(
                 lambda: self._complete_instance(item))
         if item["type"] == "link":
-            m.addAction(tr("🌐 打开网址")).triggered.connect(
+            m.addAction(icon("globe", self.t["text"]), tr("打开网址")).triggered.connect(
                 lambda: self.open_link(item))
         elif item["type"] == "program":
-            m.addAction(tr("▶ 打开程序")).triggered.connect(
+            m.addAction(icon("play", self.t["text"]), tr("打开程序")).triggered.connect(
                 lambda: self.open_program(item))
         m.addSeparator()
-        m.addAction(tr("🗑 删除")).triggered.connect(
+        m.addAction(icon("trash", self.t["text"]), tr("删除")).triggered.connect(
             lambda: self.delete_item(item))
         if item["type"] not in core.SHORTCUT_TYPES:
-            m.addAction(tr("📂 打开工作目录")).triggered.connect(
+            m.addAction(icon("folder", self.t["text"]), tr("打开工作目录")).triggered.connect(
                 lambda: self.open_folder_flow(item))
         self.win.add_group_actions(m)
         run_qt(m, gpos)
@@ -478,6 +490,8 @@ class App(QObject):
             self.t = self.config.get("theme")
             theme_mod.apply_desktop_style(self.qapp, self.t)
             self.win.refresh_theme()
+            if getattr(self, "_tray_color", self.t["text"]) != self.t["text"]:
+                self._rebuild_menu()
         if kind in ("theme_settings", "all") and self.settings_win:
             ts = self.config.get("theme_settings")
             self.settings_win.t = ts

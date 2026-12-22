@@ -8,13 +8,14 @@ from datetime import datetime, timedelta
 from qt_compat import run_qt
 from qt_compat.QtCore import QDateTime, Qt, QTimer, Signal
 from qt_compat.QtGui import QColor
-from qt_compat.QtWidgets import (QCheckBox, QComboBox, QDateTimeEdit, QDialog,
+from qt_compat.QtWidgets import (QCheckBox, QDialog,
                                QFileDialog, QHBoxLayout, QLabel, QLineEdit,
                                QListWidget, QPushButton, QWidget)
 import core
 from i18n import tr, current_lang
+from icons import icon, IconButton
 from program_icons import ProgramIcon, encode_icon
-from widgets import FramelessDialog, ColorDialog, ConfirmDialog, FolderCombo, Toast
+from widgets import FramelessDialog, ColorDialog, ConfirmDialog, ComboBox, CalendarEdit, Toast
 
 ADVANCE_OPTIONS = [("截止时提醒", 0), ("提前5分钟", 5), ("提前15分钟", 15),
                    ("提前30分钟", 30), ("提前1小时", 60), ("提前1天", 1440)]
@@ -22,7 +23,7 @@ ADVANCE_OPTIONS = [("截止时提醒", 0), ("提前5分钟", 5), ("提前15分�
 
 def advance_combo(value, *, todo=False):
     """待办的空值跟随全局设置，0 表示明确选择截止时提醒。保留导入的自定义提前量。"""
-    box = QComboBox()
+    box = ComboBox()
     if todo:
         box.addItem(tr("跟随全局设置"), None)
     for label, minutes in ADVANCE_OPTIONS:
@@ -106,7 +107,7 @@ class ItemEditDialog(FramelessDialog):
         if item_type == "record":
             self.time_custom = QCheckBox(tr("自定义时间（登记以往工作）"))
             created_dt = core.parse_dt(item["created"]) if item else core.now()
-            self.record_time = QDateTimeEdit(QDateTime(created_dt))
+            self.record_time = CalendarEdit(QDateTime(created_dt))
             self.record_time.setDisplayFormat("yyyy-MM-dd HH:mm")
             self.record_time.setCalendarPopup(True)
             self.record_time.setEnabled(False)
@@ -137,7 +138,7 @@ class ItemEditDialog(FramelessDialog):
             self.program_edit.textChanged.connect(self.program_error.hide)
             self.body.addWidget(self.program_error)
             self.program_icon = (item or {}).get("program_icon")
-            self.icon_preview = ProgramIcon(32)
+            self.icon_preview = ProgramIcon(32, t["text"])
             icon_row = QHBoxLayout()
             icon_row.addWidget(QLabel(tr("图标"), fixedWidth=64))
             icon_row.addWidget(self.icon_preview)
@@ -167,7 +168,7 @@ class ItemEditDialog(FramelessDialog):
             self.body.addLayout(crow)
 
         else:
-            self.priority = QComboBox()
+            self.priority = ComboBox()
             self.priority.addItem(tr("自动（推荐）"), "auto")
             for k in ("high", "mid", "low"):
                 self.priority.addItem(core.priority_name(k), k)
@@ -181,7 +182,7 @@ class ItemEditDialog(FramelessDialog):
         if item_type == "todo":
             self.has_deadline = QCheckBox(tr("设置截止时间"))
             self.body.addWidget(self.has_deadline)
-            self.deadline = QDateTimeEdit(QDateTime.currentDateTime().addSecs(3600))
+            self.deadline = CalendarEdit(QDateTime.currentDateTime().addSecs(3600))
             self.deadline.setDisplayFormat("yyyy-MM-dd HH:mm")
             self.deadline.setCalendarPopup(True)
             self.deadline.setEnabled(False)
@@ -198,7 +199,7 @@ class ItemEditDialog(FramelessDialog):
         # ---- 循环任务：周期 + 时间
         if item_type == "recur":
             r = (item or {}).get("recur") or {}
-            self.period = QComboBox()
+            self.period = ComboBox()
             for k, v in core.PERIODS.items():
                 self.period.addItem(core.period_name(k), k)
             self.period.setCurrentIndex(
@@ -209,10 +210,10 @@ class ItemEditDialog(FramelessDialog):
             tl = QHBoxLayout(self.time_row)
             tl.setContentsMargins(0, 0, 0, 0)
             _th, _tm = core.parse_hm(r.get("time"))
-            self.recur_hour = QComboBox()
+            self.recur_hour = ComboBox()
             self.recur_hour.addItems([f"{i:02d}" for i in range(24)])
             self.recur_hour.setCurrentIndex(_th)
-            self.recur_min = QComboBox()
+            self.recur_min = ComboBox()
             self.recur_min.addItems([f"{i:02d}" for i in range(60)])
             self.recur_min.setCurrentIndex(_tm)
             lbl_time = QLabel(tr("提醒时间"))
@@ -227,7 +228,7 @@ class ItemEditDialog(FramelessDialog):
             self.week_row = QWidget()
             wl = QHBoxLayout(self.week_row)
             wl.setContentsMargins(0, 0, 0, 0)
-            self.weekday = QComboBox()
+            self.weekday = ComboBox()
             wd_items = (("Mon", 0), ("Tue", 1), ("Wed", 2), ("Thu", 3),
                         ("Fri", 4), ("Sat", 5), ("Sun", 6)) if current_lang() == "en" \
                 else (("星期一", 0), ("星期二", 1), ("星期三", 2), ("星期四", 3),
@@ -248,7 +249,7 @@ class ItemEditDialog(FramelessDialog):
             self.day_row = QWidget()
             dl = QHBoxLayout(self.day_row)
             dl.setContentsMargins(0, 0, 0, 0)
-            self.monthday = QComboBox()
+            self.monthday = ComboBox()
             self.monthday.addItems([str(i) for i in range(1, 32)])
             md = r.get("monthday")
             self.monthday.setCurrentIndex(
@@ -263,7 +264,7 @@ class ItemEditDialog(FramelessDialog):
             self.ym_row = QWidget()
             yl = QHBoxLayout(self.ym_row)
             yl.setContentsMargins(0, 0, 0, 0)
-            self.month = QComboBox()
+            self.month = ComboBox()
             self.month.addItems([str(i) for i in range(1, 13)])
             mo = r.get("month")
             self.month.setCurrentIndex(
@@ -286,7 +287,7 @@ class ItemEditDialog(FramelessDialog):
 
         # ---- 文件夹绑定（可选用任意一条平行生成规则，规则在 设置→文件夹 中自定义）
         if item_type not in core.SHORTCUT_TYPES:
-            self.folder_mode = FolderCombo()
+            self.folder_mode = ComboBox()
             existing_folder = (item or {}).get("folder")
             if existing_folder:
                 short = existing_folder if len(existing_folder) <= 34 \
@@ -302,7 +303,8 @@ class ItemEditDialog(FramelessDialog):
                 self.folder_mode.addItem(
                     tr("按规则「{name}」创建").replace("{name}", name), f"rule:{i}")
             for name in ((self.config.get("custom_folders") if self.config else None) or []):
-                self.folder_mode.addItem(f"📂 {name}", core.custom_folder_path(base, name))
+                self.folder_mode.addItem(icon("folder", self.t["text"]), name,
+                                         core.custom_folder_path(base, name))
             self.folder_mode.addItem(tr("自定义选择文件夹…"), "manual")
             if existing_folder:
                 self.folder_mode.setCurrentIndex(0)          # 保持绑定
@@ -418,7 +420,7 @@ class ItemEditDialog(FramelessDialog):
                 return
         if not title:
             self.title_edit.setFocus()
-            self.title_edit.setPlaceholderText(tr("⚠ 名称不能为空"))
+            self.title_edit.setPlaceholderText(tr("名称不能为空"))
             return
         tags = [s.strip() for s in self.tags_edit.text().replace("，", ",").split(",")
                 if s.strip()]
@@ -499,7 +501,7 @@ class ReminderEditDialog(FramelessDialog):
 
         rt = core.parse_dt(item["remind_time"]) if item else \
             core.now() + timedelta(hours=1)
-        self.remind_time = QDateTimeEdit(QDateTime(rt))
+        self.remind_time = CalendarEdit(QDateTime(rt))
         self.remind_time.setDisplayFormat("yyyy-MM-dd HH:mm")
         self.remind_time.setCalendarPopup(True)
         self.body.addLayout(_form_row("时间", self.remind_time))
@@ -527,7 +529,7 @@ class ReminderEditDialog(FramelessDialog):
         title = self.title_edit.text().strip()
         if not title:
             self.title_edit.setFocus()
-            self.title_edit.setPlaceholderText(tr("⚠ 内容不能为空"))
+            self.title_edit.setPlaceholderText(tr("内容不能为空"))
             return
         if self.item:
             it = self.item
@@ -580,7 +582,7 @@ class DetailDialog(FramelessDialog):
         title.setStyleSheet("font-size:13pt;font-weight:bold;")
         if it["type"] == "program":
             heading = QHBoxLayout()
-            icon = ProgramIcon(28)
+            icon = ProgramIcon(28, self.t["text"])
             heading.addWidget(icon)
             heading.addWidget(title, 1)
             self.body.addLayout(heading)
@@ -604,7 +606,7 @@ class DetailDialog(FramelessDialog):
             if pend:
                 self.body.addWidget(QLabel(
                     tr("当期应完成：{p}（未完成）").replace("{p}", pend)))
-                btn = QPushButton(tr("✔ 完成当期任务"), objectName="AccentButton")
+                btn = IconButton("check", tr("完成当期任务"), objectName="AccentButton")
                 btn.clicked.connect(self._complete_instance)
                 self.body.addWidget(btn)
             else:
@@ -623,7 +625,7 @@ class DetailDialog(FramelessDialog):
         if it["type"] == "link":
             self.body.addWidget(QLabel(
                 tr("网址：{u}").replace("{u}", it.get("url") or "-")))
-            btn_open = QPushButton(tr("🌐 打开网址"), objectName="AccentButton")
+            btn_open = IconButton("globe", tr("打开网址"), objectName="AccentButton")
             btn_open.clicked.connect(
                 lambda: core.open_url(it.get("url")))
             self.body.addWidget(btn_open)
@@ -632,7 +634,7 @@ class DetailDialog(FramelessDialog):
             path.setReadOnly(True)
             path.setToolTip(path.text())
             self.body.addLayout(_form_row("程序", path))
-            btn_open = QPushButton(tr("▶ 打开程序"), objectName="AccentButton")
+            btn_open = IconButton("play", tr("打开程序"), objectName="AccentButton")
             btn_open.setAutoDefault(False)
             btn_open.clicked.connect(lambda: launch_program(self, self.t, it, self._edit))
             self.body.addWidget(btn_open)
@@ -653,7 +655,7 @@ class DetailDialog(FramelessDialog):
             self.body.addWidget(self.folder_lbl)
             frow = QHBoxLayout()
             external = it.get("folder_source") in ("imported", "manual")
-            btn_open = QPushButton(tr("📂 打开工作目录") if external else tr("📂 打开/创建"))
+            btn_open = IconButton("folder", tr("打开工作目录") if external else tr("打开/创建"))
             btn_open.clicked.connect(self._open_folder)
             btn_bind = QPushButton(tr("重新绑定"))
             btn_bind.clicked.connect(self._rebind)
@@ -666,7 +668,7 @@ class DetailDialog(FramelessDialog):
             self.body.addLayout(frow)
 
         brow = QHBoxLayout()
-        btn_edit = QPushButton(tr("✏ 编辑"), objectName="AccentButton")
+        btn_edit = IconButton("edit", tr("编辑"), objectName="AccentButton")
         btn_edit.setDefault(True)            # 回车 = 编辑
         btn_edit.clicked.connect(self._edit)
         brow.addStretch()
@@ -727,7 +729,7 @@ class ReminderDialog(FramelessDialog):
     action = Signal(str, int)
 
     def __init__(self, parent, t: dict):
-        super().__init__(parent, t, tr("⏰ 提醒"), width=360)
+        super().__init__(parent, t, tr("提醒"), width=360, title_icon="bell")
         self.setModal(False)
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setWindowFlag(Qt.WindowStaysOnTopHint)
@@ -740,7 +742,7 @@ class ReminderDialog(FramelessDialog):
         self.name.setStyleSheet(f"font-weight:bold;color:{t['accent']};")
         self.body.addWidget(self.name)
 
-        btn_done = QPushButton(tr("✔ 完成"), objectName="AccentButton")
+        btn_done = IconButton("check", tr("完成"), objectName="AccentButton")
         btn_done.clicked.connect(lambda: self.action.emit("done", 0))
         self.body.addWidget(btn_done)
 
@@ -752,7 +754,7 @@ class ReminderDialog(FramelessDialog):
         self.body.addLayout(row)
 
         row2 = QHBoxLayout()
-        self.custom_combo = QComboBox()
+        self.custom_combo = ComboBox()
         for m in (5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240):
             self.custom_combo.addItem(f"{m}{tr(' 分钟后')}", m)
         self.custom_combo.setCurrentIndex(2)     # 默认 15 分钟
@@ -784,8 +786,8 @@ class ReminderDialog(FramelessDialog):
         if self._display and self._display[0] != key:
             self.custom_combo.setCurrentIndex(2)
         self._display = display
-        self.title_label.setText(tr("⏰ 提醒（剩余 {n} 条）").format(n=count)
-                                 if count > 1 else tr("⏰ 提醒"))
+        self.title_label.setText(tr("提醒（剩余 {n} 条）").format(n=count)
+                                 if count > 1 else tr("提醒"))
         self.close_all.setVisible(count > 1)
         self.message.setText(message)
         self.name.setText(title)

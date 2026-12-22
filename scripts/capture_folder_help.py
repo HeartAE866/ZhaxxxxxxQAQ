@@ -99,7 +99,8 @@ def build(lang, mode):
                              {"template": s} for s in levels]}]})
     w = settings.SettingsWindow(a)
     w.goto_folder_page()
-    w.setMaximumHeight(1000)
+    # 离屏平台在 200% 缩放下的虚拟桌面可能小于截图范围。
+    w.setMaximumSize(880, 1000)
     w.resize(880, 860)
     w.folder_list.setFixedHeight(108)
     w.rule_tree.setFixedHeight(158)
@@ -124,7 +125,7 @@ def build(lang, mode):
         (3, opening.geometry(), "left")])
 
     select = w.rule_combo.geometry()
-    ops = button("＋ 新建").geometry().united(button("删除").geometry())
+    ops = button("新建").geometry().united(button("删除").geometry())
     capture(out, "rules", page, rows(select.top()-13, select.bottom()+12), [
         (1, select, "combo"), (2, ops, "right")])
 
@@ -135,8 +136,8 @@ def build(lang, mode):
         area = tree.visualItemRect(w._rule_items[row])
         return QRect(tree.viewport().mapTo(page, QPoint(tree.columnViewportPosition(col), area.top())),
                      QSize(tree.columnWidth(col), area.height())).adjusted(3, 1, -3, -1)
-    add = button("＋ 添加层级").geometry()
-    updown = button("▲ 上移").geometry().united(button("▼ 下移").geometry())
+    add = button("添加层级").geometry()
+    updown = button("上移").geometry().united(button("下移").geometry())
     capture(out, "levels", page, rows(headers["levels"].y()-5, add.bottom()+8), [
         (1, add, "left"), (2, cell(2, 0), "left"), (3, updown, "left")])
 
@@ -147,7 +148,7 @@ def build(lang, mode):
         (1, cell(1, 1), "right"), (2, cell(3, 1), "right"), (3, cell(3, 2), "right")])
 
     w.folder_list.setCurrentRow(0)
-    new = button("＋ 新建", True).geometry()
+    new = button("新建", True).geometry()
     remove = button("移除").geometry().united(button("批量移除").geometry())
     capture(out, "quick", page, rows(headers["quick"].y()-4, new.bottom()+8), [
         (1, new, "left"), (2, remove, "left")])
@@ -198,7 +199,7 @@ def build(lang, mode):
 
 
 if __name__ == "__main__":
-    for filename in ("msyh.ttc", "msyhbd.ttc", "seguisym.ttf", "seguiemj.ttf", "segoeui.ttf", "segoeuib.ttf"):
+    for filename in ("msyh.ttc", "msyhbd.ttc", "segoeui.ttf", "segoeuib.ttf"):
         QFontDatabase.addApplicationFont(str(Path(os.environ["WINDIR"]) / "Fonts" / filename))
     with patch.object(core, "now", return_value=datetime(2026, 8, 5)):
         for language in ("zh", "en"):

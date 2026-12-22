@@ -112,7 +112,7 @@ class ReleaseTest(BetaTest):
                     result = updater.check_latest()
                     self.assertEqual(result[2], package_name(tag, legacy))
                     self.assertEqual(result[-2:], (self.sha, "github"))
-                with patch.object(updater, "_fetch_json", side_effect=[OSError(), data]):
+                with patch.object(updater, "_fetch_json", side_effect=[OSError()] * 3 + [data]):
                     result = updater.check_latest()
                     self.assertEqual(result[2], package_name(tag, legacy))
                     self.assertEqual(result[-2:], (self.sha, "mirror"))
@@ -132,14 +132,16 @@ class ReleaseTest(BetaTest):
         for prefix in ("https://example.invalid/", f"https://github.com/{updater.REPO}/releases/download/v1.2.1/"):
             self.assertIsNone(updater._installer(tag, dict(name=name, browser_download_url=prefix+name), "github"))
 
-    def test_portable_opens_matching_zip_and_never_runs_setup(self):
+    def test_portable_suggests_matching_zip_cancel_does_not_download(self):
         with patch.object(sys, "frozen", True, create=True), \
                 patch.object(sys, "executable", str(self.root / "app.exe")), \
-                patch.object(updater.webbrowser, "open") as browse, \
+                patch.object(updater.QFileDialog, "getSaveFileName", return_value=("", "")) as save, \
                 patch.object(updater.UpdateDownload, "run") as install:
-            d = updater.UpdateDialog(self.app.win, self.app.t, "v1.4.0", "", "test.exe")
+            name = package_name("1.4.0", updater.QT5, True)
+            d = updater.UpdateDialog(self.app.win, self.app.t, "v1.4.0",
+                                     updater.asset_url("1.4.0", updater.QT5, True), name)
             d.btn_now.click()
-            self.assertTrue(browse.call_args.args[0].endswith(package_name("1.4.0", updater.QT5, True)))
+            self.assertTrue(save.call_args.args[2].endswith(name))
             install.assert_not_called()
             d.reject()
 
@@ -181,7 +183,7 @@ class ReleaseTest(BetaTest):
 
     def test_cancel_and_launch_failure_keep_app_open(self):
         d = updater.UpdateDialog(self.app.win, self.app.t, "v1.4.0",
-                                 "https://example.invalid/test.exe", "test.exe")
+                                 updater.asset_url("1.4.0", updater.QT5), package_name("1.4.0", updater.QT5))
         d.show()
         exits = []
         d.install_requested.connect(lambda: exits.append(True))

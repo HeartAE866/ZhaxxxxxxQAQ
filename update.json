@@ -1,16 +1,30 @@
 {
-  "tag": "v1.4.0",
+  "tag": "v1.4.1",
   "prerelease": false,
   "draft": false,
-  "name": "ZhaxxxxxxQAQ_Setup_v1.4.0.exe",
-  "url": "https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0/ZhaxxxxxxQAQ_Setup_v1.4.0.exe",
-  "mirror_url": "https://ghfast.top/https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0/ZhaxxxxxxQAQ_Setup_v1.4.0.exe",
-  "sha256": "af31b41675b99b6b19a70de42dd9d267bb00960789f487d1d7322ebff73a71b1",
-  "win7": {
-    "name": "ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.0.exe",
-    "url": "https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.0.exe",
-    "mirror_url": "https://ghfast.top/https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.0.exe",
-    "sha256": "46bd4c8c623ccb438842e2c24a2921a293e8c7db9087b95654ad788b8f5ab133"
+  "name": "ZhaxxxxxxQAQ_Setup_v1.4.1.exe",
+  "url": "https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.1/ZhaxxxxxxQAQ_Setup_v1.4.1.exe",
+  "mirror_url": "https://ghfast.top/https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.1/ZhaxxxxxxQAQ_Setup_v1.4.1.exe",
+  "sha256": "a41aa284ffd3336ae28a609191acabf7f6509d56464045cad2deee2212ea203b",
+  "gitee_url": "https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.1/ZhaxxxxxxQAQ_Setup_v1.4.1.exe",
+  "portable": {
+    "name": "ZhaxxxxxxQAQ_Portable_v1.4.1.zip",
+    "url": "https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.1/ZhaxxxxxxQAQ_Portable_v1.4.1.zip",
+    "gitee_url": "https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.1/ZhaxxxxxxQAQ_Portable_v1.4.1.zip",
+    "sha256": "331a4113734363c57db2c46566d11139b666e5e08752add7da98c5b5855daf2c"
   },
-  "body": "- 搜索栏支持一键清空，清空后返回原来的列表位置。\n- 新增分栏吸顶和右侧滚动条，右键可收起或展开单个分栏及全部分栏。\n- 支持批量导入已有项目文件夹，预览并绑定原路径。\n- 新增程序直达，可绑定程序或快捷方式，自动显示程序图标并支持自定义。\n- 文件夹设置新增图文帮助，点击问号即可查看操作步骤。\n- 新增常驻桌面选项，按 Win+D 显示桌面时保留挂件。\n- 新增 Windows 7 SP1 64 位兼容版，检查更新时自动匹配版本。\n- 修复了一些bug和兼容性问题。"
+  "win7": {
+    "name": "ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.1.exe",
+    "url": "https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.1-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.1.exe",
+    "mirror_url": "https://ghfast.top/https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.1-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.1.exe",
+    "sha256": "cc6a2988113d8814afb39b11af2a0b9bf5ea2a865a9e3f76c275a6a0edb91aa8",
+    "gitee_url": "https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.1-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.1.exe",
+    "portable": {
+      "name": "ZhaxxxxxxQAQ_Win7_x64_Portable_v1.4.1.zip",
+      "url": "https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.1-win7/ZhaxxxxxxQAQ_Win7_x64_Portable_v1.4.1.zip",
+      "gitee_url": "https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.1-win7/ZhaxxxxxxQAQ_Win7_x64_Portable_v1.4.1.zip",
+      "sha256": "87b52d526d9894953073e8222943dd691f91111ad7175222668d0b829b7644c5"
+    }
+  },
+  "body": "- 统一桌面挂件、菜单、设置和弹窗的图标，随主题和屏幕缩放显示。\n- 检查更新或下载时，若 GitHub 无法连接，自动尝试 Gitee 镜像。\n- 自动匹配标准版和 Win7 兼容版，便携版可直接下载对应的 ZIP 压缩包。\n- 修复了一些bug和兼容性问题。"
 }

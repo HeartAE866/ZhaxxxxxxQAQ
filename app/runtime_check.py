@@ -15,6 +15,7 @@ from qt_compat.QtWidgets import QApplication, QSystemTrayIcon
 
 def check():
     from folder_help import HelpButton
+    from icons import PATHS, icon
     from main_window import FloatWindow
     from program_icons import _windows_icon
     from settings import SettingsWindow
@@ -45,6 +46,9 @@ def check():
         loop = QEventLoop()
         QTimer.singleShot(80, loop.quit)
         run_qt(loop)
+        if (app.win.btn_huo.icon().isNull() or sw.nav.currentItem().icon().isNull()
+                or any(icon(name, app.t["text"]).pixmap(16, 16).isNull() for name in PATHS)):
+            raise RuntimeError("Interface icon check failed")
         if (app.tray.icon().isNull() or QImage(core.ICON_PATH).isNull()
                 or _windows_icon(sys.executable).isNull()
                 or len(sw.findChildren(HelpButton)) != 6

@@ -9,12 +9,13 @@ from ctypes import wintypes
 
 import theme as theme_mod
 from i18n import tr
+from icons import draw_icon, IconButton, Symbol
 
 from qt_compat import global_point, local_y, run_qt
 from qt_compat.QtCore import QCoreApplication, QEvent, QObject, QRectF, Qt, QTimer, Signal
 from qt_compat.QtGui import (QColor, QCursor, QGuiApplication, QImage,
                            QKeySequence, QPainter, QPainterPath, QPen, QPixmap)
-from qt_compat.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame,
+from qt_compat.QtWidgets import (QCheckBox, QComboBox, QDateTimeEdit, QDialog, QFrame,
                                QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu,
                                QPushButton, QSlider, QVBoxLayout, QWidget)
 
@@ -201,65 +202,36 @@ def set_window_z_order(win: QWidget, topmost: bool):
         pass
 
 
-class FolderCombo(QComboBox):
-    """明确标示可下拉的规则和目录选项，避免样式表的箭头显示成方块。"""
-    def __init__(self):
-        super().__init__()
-        self.setStyleSheet("QComboBox::down-arrow { image: none; border: none; }")
+class _DropdownArrow:
+    """下拉提示始终使用同一笔画，原控件保留键盘和鼠标行为。"""
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        p = QPainter(self)
+        draw_icon(p, "down", self.palette().text().color(), self.width() - 13, self.height() / 2, 16)
+        p.end()
+
+
+class ComboBox(_DropdownArrow, QComboBox):
+    pass
+
+
+class CalendarEdit(_DropdownArrow, QDateTimeEdit):
+    pass
+
+
+class CloseIconButton(QPushButton):
+    symbol = "close"
 
     def paintEvent(self, event):
         super().paintEvent(event)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(QPen(self.palette().text().color(), 2, Qt.SolidLine, Qt.RoundCap))
-        x, y = self.width() - 15, self.height() // 2
-        painter.drawLine(x - 4, y - 2, x, y + 2)
-        painter.drawLine(x, y + 2, x + 4, y - 2)
-        painter.end()
-
-
-# ---------------------------------------------------------------- 矢量图标按钮
-class _VectorButton(QPushButton):
-    """用 QPainter 绘制矢量图标的按钮（比文本符号更清晰可缩放）。"""
-
-    def paintEvent(self, e):
-        super().paintEvent(e)              # 先画 QSS 背景/边框
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        self.paint_icon(p, self.rect())
+        draw_icon(p, self.symbol, self.palette().buttonText().color(),
+                  self.width() / 2, self.height() / 2, min(22, self.width(), self.height()))
         p.end()
 
-    def paint_icon(self, p, rect):
-        raise NotImplementedError
 
-
-class CloseIconButton(_VectorButton):
-    """矢量 ✕，线条颜色跟随按钮样式。"""
-
-    def paint_icon(self, p, rect):
-        pen = QPen(self.palette().buttonText().color(), max(2, rect.width() // 8))
-        pen.setCapStyle(Qt.RoundCap)
-        p.setPen(pen)
-        cx, cy = rect.center().x(), rect.center().y()
-        half = min(rect.width(), rect.height()) * 0.30
-        p.drawLine(cx - half, cy - half, cx + half, cy + half)
-        p.drawLine(cx + half, cy - half, cx - half, cy + half)
-
-
-class CompactIconButton(_VectorButton):
-    """矢量 − 紧凑模式按钮：横向短横（线条用字体色，背景用强调色由 QSS 提供）。"""
-
-    def __init__(self, *a, text=None, **kw):
-        super().__init__(*a, **kw)
-        self._line = text or "#e8e8f0"
-
-    def paint_icon(self, p, rect):
-        pen = QPen(QColor(self._line), max(2, rect.width() // 8))
-        pen.setCapStyle(Qt.RoundCap)
-        p.setPen(pen)
-        cx, cy = rect.center().x(), rect.center().y()
-        half = rect.width() * 0.28
-        p.drawLine(cx - half, cy, cx + half, cy)
+class CompactIconButton(CloseIconButton):
+    symbol = "minus"
 
 
 # ---------------------------------------------------------------- 八向边缘缩放（共用）
@@ -372,7 +344,7 @@ class FramelessDialog(_EdgeResizableMixin, QDialog):
     """统一风格的无边框磨砂对话框。自带标题栏（可拖动）与关闭按钮。"""
 
     def __init__(self, parent, t: dict, title: str = "", width: int = 420,
-                 closable: bool = True):
+                 closable: bool = True, title_icon=None):
         super().__init__(parent)
         self.t = t
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog)
@@ -394,6 +366,8 @@ class FramelessDialog(_EdgeResizableMixin, QDialog):
 
         # 标题栏
         bar = QHBoxLayout()
+        if title_icon:
+            bar.addWidget(Symbol(title_icon, 18))
         self.title_label = QLabel(title)
         self.title_label.setStyleSheet("font-weight:bold;")
         bar.addWidget(self.title_label)
@@ -595,7 +569,7 @@ class InputDialog(FramelessDialog):
         self._combo = None
         self._line = None
         if items:
-            self.combo = QComboBox()
+            self.combo = ComboBox()
             self.combo.addItems(items)
             self.combo.setCurrentIndex(max(0, min(current, len(items) - 1)))
             self.body.addWidget(self.combo)
@@ -642,7 +616,7 @@ class CountdownDialog(FramelessDialog):
 
     def __init__(self, parent, t, title, message, seconds: int = 5,
                  ok_text="确定"):
-        super().__init__(parent, t, title, width=440)
+        super().__init__(parent, t, title, width=440, title_icon="warning")
         lbl = QLabel(message, wordWrap=True)
         self.body.addWidget(lbl)
         self.count_lbl = QLabel(alignment=Qt.AlignCenter)
@@ -671,7 +645,7 @@ class CountdownDialog(FramelessDialog):
         else:
             self.btn_yes.setEnabled(False)
             self.count_lbl.setText(
-                tr("⚠ {n} 秒后可点击「{ok}」…")
+                tr("{n} 秒后可点击「{ok}」…")
                 .replace("{n}", str(self._left))
                 .replace("{ok}", self.btn_yes.text()))
             self._left -= 1
@@ -799,7 +773,7 @@ class ColorDialog(FramelessDialog):
         self.body.addLayout(grid)
 
         row2 = QHBoxLayout()
-        btn_pick = QPushButton(tr("🖊 吸取屏幕颜色"))
+        btn_pick = IconButton("dropper", tr("吸取屏幕颜色"))
         btn_pick.clicked.connect(self._pick_screen)
         row2.addWidget(btn_pick)
         row2.addStretch()

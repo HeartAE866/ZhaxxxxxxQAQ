@@ -317,7 +317,7 @@ class ProgramTests(AppCase):
 
     def test_add_from_menu_edit_and_click(self):
         a, w = self.app, self.w
-        self.choose_menu(w.btn_huo.click, "▶ 添加程序直达")
+        self.choose_menu(w.btn_huo.click, "添加程序直达")
         d = w.findChild(editor.ItemEditDialog)
         self.assertEqual(d.item_type, "program")
         with patch.object(QFileDialog, "getOpenFileName", return_value=(str(self.lnk), "")) as choose:
@@ -349,8 +349,8 @@ class ProgramTests(AppCase):
         self.start.assert_not_called()
         with patch.object(core, "_start_exe") as launch:
             labels = self.choose_menu(lambda: a.item_context_menu(item, w.mapToGlobal(QPoint(10, 10))),
-                                      "▶ 打开程序")
-        self.assertNotIn("📂 打开工作目录", labels)
+                                      "打开程序")
+        self.assertNotIn("打开工作目录", labels)
         launch.assert_called_once_with(str(self.exe), cwd=str(self.root))
         with patch.object(ConfirmDialog, "ask", return_value=(True, True)) as ask:
             a.delete_item(item)
@@ -381,10 +381,10 @@ class ProgramTests(AppCase):
         detail = editor.DetailDialog(self.w, a.t, a.store, item, a.config)
         detail.show()
         buttons = {b.text(): b for b in detail.findChildren(QPushButton)}
-        self.assertNotIn("📂 打开/创建", buttons)
+        self.assertNotIn("打开/创建", buttons)
         self.start.side_effect = OSError("失效快捷方式")
         with patch.object(ConfirmDialog, "ask", return_value=(False, False)) as ask:
-            buttons["▶ 打开程序"].click()
+            buttons["打开程序"].click()
             ask.assert_called_once()
 
     def test_program_group_search_drag_and_sticky(self):

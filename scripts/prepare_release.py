@@ -5,7 +5,7 @@ import shutil
 from zipfile import ZipFile
 
 from build_release import NAME, OUTPUT, ROOT, VERSION, check_installer, package_name
-from release import NOTES_140, asset_url, release_tag
+from release import NOTES_141, asset_url, release_tag
 
 
 def check_zip(path, win7):
@@ -58,8 +58,15 @@ def prepare():
             url = f"https://github.com/HeartAE866/{NAME}/releases/download/{tag}/{name}"
         section = manifest.setdefault("win7", {}) if win7 else manifest
         section.update(name=name, url=url, mirror_url="https://ghfast.top/" + url, sha256=checks[name])
+        if stable:
+            # 旧客户端仍按原规则解析 url 和 mirror_url。新版另读 Gitee 和 ZIP。
+            section["gitee_url"] = asset_url(tag, win7, gitee=True)
+            section["portable"] = {
+                "name": archive, "url": asset_url(tag, win7, True),
+                "gitee_url": asset_url(tag, win7, True, gitee=True), "sha256": checks[archive],
+            }
     if stable:
-        body = "\n".join("- " + entry for entry in NOTES_140["zh"])
+        body = "\n".join("- " + entry for entry in NOTES_141["zh"])
         if body not in notes.read_text("utf8") or len(body) > 300:
             raise ValueError("Release notes out of sync or too long for older clients")
         manifest["body"] = body

@@ -2,6 +2,21 @@
 import re
 
 REPO = "HeartAE866/ZhaxxxxxxQAQ"
+GITEE_REPO = "HeartAE86/ZhaxxxxxxQAQ"
+NOTES_141 = {
+    "zh": (
+        "统一桌面挂件、菜单、设置和弹窗的图标，随主题和屏幕缩放显示。",
+        "检查更新或下载时，若 GitHub 无法连接，自动尝试 Gitee 镜像。",
+        "自动匹配标准版和 Win7 兼容版，便携版可直接下载对应的 ZIP 压缩包。",
+        "修复了一些bug和兼容性问题。",
+    ),
+    "en": (
+        "The widget, menus, settings and dialogs share a new set of icons that adapt to your theme and display scale.",
+        "Update checks and downloads automatically try Gitee if GitHub is unavailable.",
+        "Updates match your Windows edition. Portable users can download the matching ZIP directly.",
+        "Fixed several bugs and compatibility issues.",
+    ),
+}
 NOTES_140 = {
     "zh": (
         "搜索栏支持一键清空，清空后返回原来的列表位置。",
@@ -33,9 +48,10 @@ def release_tag(version, win7):
     return "v" + version.lstrip("v") + ("-win7" if win7 else "")
 
 
-def asset_url(version, win7, portable=False):
+def asset_url(version, win7, portable=False, *, gitee=False):
     tag = release_tag(version, win7)
-    return f"https://github.com/{REPO}/releases/download/{tag}/{package_name(version, win7, portable)}"
+    origin = f"https://gitee.com/{GITEE_REPO}" if gitee else f"https://github.com/{REPO}"
+    return f"{origin}/releases/download/{tag}/{package_name(version, win7, portable)}"
 
 
 def package_name(version, win7, portable=False):

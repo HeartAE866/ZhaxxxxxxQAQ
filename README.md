@@ -4,23 +4,23 @@
 A frameless, frosted-glass floating widget on your desktop: auto-created project folders, work logs, todos, recurring tasks, reminders, and an off-work countdown.
 
 **项目和设置保存在本机，日常记事可离线使用。**
-可在「设置 → 关于」关闭启动检查更新。检查更新会连接 GitHub Releases，必要时使用备用镜像。
+可在「设置 → 关于」关闭启动检查更新。检查版本和下载更新包时，若 GitHub 无法连接，程序会自动尝试 Gitee。
 
-![Version](https://img.shields.io/badge/source-v1.4.0-blue)
+![Version](https://img.shields.io/badge/source-v1.4.1-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Python](https://img.shields.io/badge/Python-3.14+-8A2BE2)
 ![PySide6](https://img.shields.io/badge/UI-PySide6-4fc3f7)
 
 ---
 
-## v1.4.0 · 下载
+## v1.4.1 · 下载
 
-支持历史项目批量绑定、程序直达与自定义图标、搜索清空、分栏吸顶和收展、离线图文帮助、Win+D 常驻桌面。[查看更新日志](docs/RELEASE_NOTES_v1.4.0.md)
+本版统一了界面图标，并为检查更新和下载增加 Gitee 自动回退。[查看更新日志](docs/RELEASE_NOTES_v1.4.1.md)
 
 | Windows 64 位系统 | 安装版 | 便携版 |
 | --- | --- | --- |
-| Windows 10 (1809+) / Windows 11 | [Gitee 直下](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.0/ZhaxxxxxxQAQ_Setup_v1.4.0.exe) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0/ZhaxxxxxxQAQ_Setup_v1.4.0.exe) | [Gitee 直下](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.0/ZhaxxxxxxQAQ_Portable_v1.4.0.zip) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0/ZhaxxxxxxQAQ_Portable_v1.4.0.zip) |
-| Windows 7 SP1 | [Gitee 直下](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.0-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.0.exe) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.0.exe) | [Gitee 直下](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.0-win7/ZhaxxxxxxQAQ_Win7_x64_Portable_v1.4.0.zip) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0-win7/ZhaxxxxxxQAQ_Win7_x64_Portable_v1.4.0.zip) |
+| Windows 10 (1809+) / Windows 11 | [Gitee 直下](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.1/ZhaxxxxxxQAQ_Setup_v1.4.1.exe) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.1/ZhaxxxxxxQAQ_Setup_v1.4.1.exe) | [Gitee 直下](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.1/ZhaxxxxxxQAQ_Portable_v1.4.1.zip) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.1/ZhaxxxxxxQAQ_Portable_v1.4.1.zip) |
+| Windows 7 SP1 | [Gitee 直下](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.1-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.1.exe) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.1-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.1.exe) | [Gitee 直下](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.1-win7/ZhaxxxxxxQAQ_Win7_x64_Portable_v1.4.1.zip) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.1-win7/ZhaxxxxxxQAQ_Win7_x64_Portable_v1.4.1.zip) |
 
 请将两种版本放在不同目录，升级前备份整个应用目录及外部项目。Win7 和 Win10 实机验收待完成。
 
@@ -63,17 +63,17 @@ A frameless, frosted-glass floating widget on your desktop: auto-created project
 - **Compact mode**: collapse into a mini bar showing the most urgent item; click to expand, drag to move
 - **Data management**: full-text search, type filters, JSON/CSV export/import (duplicate-safe), guarded deletion, tag manager, recurring history
 - **🌐 Bilingual**: Simplified Chinese / English UI, switchable in Settings → Personalization
-- **🔄 Auto-update**: checks GitHub Releases on startup; one-click download & install when a new version is found (Settings → About to toggle / check manually)
-- **v1.4.0 installers** weigh 27.3 MiB for standard x64 and 26.3 MiB for the Windows 7 x64 edition.
+- **🔄 Auto-update**: updates use GitHub with Gitee fallback. Use Settings → About to check manually or turn off startup checks.
+- **v1.4.1 installers** weigh 27.4 MiB for standard x64 and 26.3 MiB for the Windows 7 x64 edition.
 
 ![Settings](docs/screenshots/settings_en.png)
 
 ### Install
 
 Download the installer from [Gitee Releases](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases) or [GitHub Releases](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases)
-(`ZhaxxxxxxQAQ_Setup_v1.4.0.exe`) and run it.
+(`ZhaxxxxxxQAQ_Setup_v1.4.1.exe`) and run it.
 
-**If GitHub is unavailable:** use the direct Gitee file links above or [Gitee Releases](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases). These downloads do not require GitHub. The in-app updater uses separate sources; if it fails, download the matching package from Gitee manually.
+**If GitHub is unavailable:** use the direct Gitee file links above or [Gitee Releases](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases). These downloads do not require GitHub. Starting with v1.4.1 both checks and downloads can switch to Gitee. If an older client cannot reach its update sources, download the matching package once and upgrade in place without uninstalling.
 
 > Back up data and projects before removing or upgrading v1.3.0.
 
@@ -108,7 +108,7 @@ Download the installer from [Gitee Releases](https://gitee.com/HeartAE86/Zhaxxxx
 - **紧凑模式**：缩成迷你悬浮条只显示最紧急事项，点击展开；长按拖拽移动、边缘横向缩放
 - **数据管理**：全文搜索、类型筛选、JSON/CSV 导出导入（防重复）、防误删确认、标签管理、循环完成历史
 - **🌐 中英双语**：设置 → 个性化 可切换简体中文 / English，全球用户均可使用
-- **🔄 自动更新**：启动时检查 GitHub Releases，发现新版本一键下载安装（设置 → 关于 可关闭/手动检查）
+- **🔄 自动更新**：安装版自动匹配安装程序，便携版下载对应 ZIP。可在「设置 → 关于」关闭启动检查或手动检查。
 - **轻量**：空闲时按需刷新时钟，拖动排序只移动对应行
 
 ![设置界面](docs/screenshots/settings_zh.png)
@@ -116,12 +116,12 @@ Download the installer from [Gitee Releases](https://gitee.com/HeartAE86/Zhaxxxx
 ### 安装
 
 在 [Gitee 发行版](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases) 或 [GitHub Releases](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases) 下载最新版安装包
-（`ZhaxxxxxxQAQ_Setup_v1.4.0.exe`），双击安装即可。
+（`ZhaxxxxxxQAQ_Setup_v1.4.1.exe`），双击安装即可。
 安装时可选择简体中文 / English、自定义安装路径、选择是否创建桌面快捷方式与开机自启。
 
-**无法访问 GitHub 时**：使用上表的 Gitee 直下链接，或从 [Gitee 发行版](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases) 选择附件，无须连接 GitHub。软件内检查更新走的是另一套来源；如果更新失败，可从 Gitee 手动下载对应版本。
+**无法访问 GitHub 时**：使用上表的 Gitee 直下链接，或从 [Gitee 发行版](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases) 选择附件，无须连接 GitHub。从 v1.4.1 开始，检查和下载更新都可自动切换到 Gitee。旧版可先在「设置 → 关于」中检查更新。若原更新源不可达，手动下载对应版本覆盖升级一次即可，请勿先卸载。
 
-**Portable 版**：同时提供免安装的 `ZhaxxxxxxQAQ_Portable_v1.4.0.zip`，解压即可运行，数据保存在解压目录内，方便携带。
+**Portable 版**：同时提供免安装的 `ZhaxxxxxxQAQ_Portable_v1.4.1.zip`，解压即可运行，数据保存在解压目录内，方便携带。
 
 > 升级或卸载前请先从托盘退出并备份 config.json、data、项目目录和导出记录。
 > v1.3.0 的卸载程序会清理安装目录中的数据和工作文件夹。v1.4.0 安装器已移除这项清理规则。

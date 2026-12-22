@@ -99,9 +99,9 @@ class DesktopTest(BetaTest):
         w = self.w
         self.assertFalse(w.sticky.isVisible())
         with patch.object(w, "_do_rebuild", wraps=w._do_rebuild) as rebuild:
-            for key, text in (("m2026_11", "2026年  ›  11月"), ("m2026_10", "2026年  ›  10月"),
-                              ("m2025_08", "2025年  ›  8月"), ("recur", "循环任务"),
-                              ("link", "网址直达"), ("m2026_10", "2026年  ›  10月")):
+            for key, text in (("m2026_11", "2026年  /  11月"), ("m2026_10", "2026年  /  10月"),
+                              ("m2025_08", "2025年  /  8月"), ("recur", "循环任务"),
+                              ("link", "网址直达"), ("m2026_10", "2026年  /  10月")):
                 self.bar.setValue(self.offset(key) + 36)
                 self.assertEqual(w._sticky_key, key)
                 self.assertIn(text, w.sticky.text())
@@ -174,7 +174,7 @@ class DesktopTest(BetaTest):
         h = w.height()
         with patch.object(a.config, "save", wraps=a.config.save) as save:
             labels = self.select_menu(w._rows[0].title_lbl, "全部收起")
-            self.assertIn("✏ 编辑", labels)
+            self.assertIn("编辑", labels)
             self.assertNotIn("收起此分栏", labels)
             save.assert_called_once()
         self.assertTrue(w.reminder_panel.isVisible())

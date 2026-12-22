@@ -53,14 +53,14 @@ class EditionTest(unittest.TestCase):
         data = dict(asset(False), tag="v1.4.0")
         for legacy in (False, True):
             with patch.object(updater, "QT5", legacy):
-                with patch.object(updater, "_fetch_json", side_effect=[OSError(), data]):
+                with patch.object(updater, "_fetch_json", side_effect=[OSError()] * 3 + [data]):
                     result = updater.check_latest()
                     if legacy:
                         self.assertIsNone(result)
                     else:
                         self.assertEqual(result[2], data["name"])
                 with patch.object(updater, "_fetch_json",
-                                  side_effect=[OSError(), dict(data, win7=asset(True))]):
+                                  side_effect=[OSError()] * 3 + [dict(data, win7=asset(True))]):
                     result = updater.check_latest()
                     self.assertEqual(result[2], asset(legacy)["name"])
                     self.assertEqual(result[-1], "mirror")
