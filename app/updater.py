@@ -39,8 +39,8 @@ TIMEOUT = 8
 
 # 各版本更新日志（zh / en），新版本发布时在此追加条目；弹窗展示最近三个版本
 CHANGELOGS = {
-    "1.4.1": {lang: "\n".join("· " + row for row in rows) for lang, rows in NOTES_141.items()},
-    "1.4.0": {lang: "\n".join("· " + row for row in rows) for lang, rows in NOTES_140.items()},
+    **{version: {lang: "\n".join("· " + row for row in rows) for lang, rows in notes.items()}
+       for version, notes in (("1.4.1", NOTES_141), ("1.4.0", NOTES_140))},
     "1.3.0": {
         "zh": "主题系统大升级与稳定性优化：\n"
               "· 三合一主题：一个主题同时保存桌面+设置栏+紧凑模式全部设置，切换主题三者同步生效\n"
@@ -526,7 +526,8 @@ class UpdateDialog(FramelessDialog):
                 return
         else:
             try:
-                dest = os.path.join(tempfile.mkdtemp(prefix="ZhaxxxxxxQAQ-"), self.name)
+                from install_session import PREFIX
+                dest = os.path.join(tempfile.mkdtemp(prefix=PREFIX), self.name)
             except OSError as e:
                 self._failed(str(e))
                 return

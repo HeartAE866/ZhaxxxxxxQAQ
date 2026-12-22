@@ -1,5 +1,5 @@
 ﻿# -*- coding: utf-8 -*-
-"""桌面悬浮主窗：无边框、磨砂半透明，按日期分组 + 循环任务区，支持
+"""桌面悬浮主窗：无边框、磨砂半透明，按归档路径分组 + 循环任务区，支持
 折叠/展开、拖拽排序、搜索、边缘缩放、紧凑模式。"""
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta
 from qt_compat import global_point, local_y, run_qt
 from qt_compat.QtCore import QEvent, QPoint, QRect, Qt, QTimer
 from qt_compat.QtGui import QCursor, QFont, QFontMetrics, QGuiApplication, QPainter
-from qt_compat.QtWidgets import (QFrame, QHBoxLayout, QLabel,
+from qt_compat.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel,
                                QPushButton, QScrollArea, QVBoxLayout,
                                QWidget)
 
@@ -19,7 +19,7 @@ import theme as theme_mod
 from i18n import tr, current_lang
 from icons import IconButton, SearchField, Symbol, draw_icon, icon
 from program_icons import ProgramIcon
-from widgets import (BgFrame, CloseIconButton, CompactIconButton, Toast, styled_menu,
+from widgets import (BgFrame, CloseIconButton, CompactIconButton, InputDialog, Toast, styled_menu,
                      set_click_through, set_window_z_order,
                      apply_window_corners,
                      _EdgeResizableMixin)
@@ -181,7 +181,7 @@ class ItemRow(QFrame):
         if item["type"] == "program":
             icon = ProgramIcon(fallback_color=t["text"])
             lay.addWidget(icon, 0, Qt.AlignVCenter)
-            icon.set_source(target, item.get("program_icon"))
+            icon.set_source(win.app.store.program_target(item), item.get("program_icon"))
 
         # 标题（删除线，超长自动换行）
         self.title_lbl = QLabel(item["title"])
@@ -327,23 +327,38 @@ class GroupHeader(QFrame):
         if symbol:
             lay.setSpacing(5)
             lay.addWidget(Symbol(symbol, 16, win.t["text"]))
-        self.title = QLabel(title)
+        self.default_title = title
+        self.title = QLabel()
+        self.title.setTextFormat(Qt.PlainText)
+        self.title.setMinimumWidth(0)
+        self.installEventFilter(win)
         self.title.setStyleSheet("font-weight:bold;")
-        lay.addWidget(self.title)
-        lay.addStretch()
+        lay.addWidget(self.title, 1)
+        self.update_title()
+
+    def update_title(self):
+        self.full_title = core.group_display_title(self.win.app.config, self.key, self.default_title)
+        parent = self.win._group_headers.get(self.parent_key)
+        self.breadcrumb = (parent.breadcrumb + "  /  " if parent else "") + self.full_title
+        self.setToolTip(self.breadcrumb + "\n" + tr("上下拖动标题可调整同级分栏顺序"))
+        self._fit_title()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_title()
+
+    def _fit_title(self):
+        available = max(1, self.width() - (70 if self.layout().count() > 1 else 46))
+        self.title.setText(self.title.fontMetrics().elidedText(self.full_title, Qt.ElideMiddle, available))
 
     def paintEvent(self, event):
         super().paintEvent(event)
         painter = QPainter(self)
         name = "down" if self.win.is_group_open(self.key) else "right"
         draw_icon(painter, name, self.win.t["text"], 12, self.height() / 2, 16)
+        if self.underMouse():
+            draw_icon(painter, "grip", self.win.t["done_text"], self.width() - 12, self.height() / 2, 14)
         painter.end()
-
-    def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton:
-            # 就地切换组容器可见性：不重建内容、不改变窗口高度、
-            # 避免全量重建导致的窗口闪烁（“幽灵窗口”）
-            self.win.toggle_group(self.key)
 
     def contextMenuEvent(self, event):
         self.win.show_group_menu(event.globalPos(), self.key)
@@ -381,6 +396,8 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         self._search_drag = None
         self._drag_row = None
         self._indicator = None
+        self._group_press = None
+        self._group_scroll = QTimer(self, interval=35, timeout=self._scroll_group_drag)
         self._resize_dir = None
         self._resize_start = None
         self._compact_pressed = False
@@ -393,6 +410,7 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         self._search_groups = {}
         self._before_search = 0
         self._pending_scroll = None
+        self._moved_group = None
         self._sticky_key = None
         self._header_offsets = []
         self._header_keys = []
@@ -460,6 +478,9 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         rp_lay.addWidget(btn_rm)
         self.reminder_panel.setVisible(False)
         self.reminder_panel.setProperty("group_key", "reminder")
+        self.reminder_panel.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.reminder_panel.customContextMenuRequested.connect(
+            lambda pos: self.show_group_menu(self.reminder_panel.mapToGlobal(pos), "reminder"))
         self.main_lay.insertWidget(1, self.reminder_panel)
 
         # 滚动区域与右侧缩放边缘之间保留主面板的 8px 留白。
@@ -481,6 +502,10 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         self.sticky = QPushButton(self.scroll.viewport(), objectName="StickyGroup")
         self.sticky.setCursor(Qt.PointingHandCursor)
         self.sticky.setFocusPolicy(Qt.NoFocus)
+        self.sticky.installEventFilter(self)
+        self._drop_line = QFrame(self.scroll.viewport())
+        self._drop_line.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self._drop_line.hide()
         self.sticky.clicked.connect(lambda: self.toggle_group(self._sticky_key))
         self.sticky.setContextMenuPolicy(Qt.CustomContextMenu)
         self.sticky.customContextMenuRequested.connect(
@@ -740,6 +765,7 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
 
     def hideEvent(self, e):
         super().hideEvent(e)
+        self._cancel_group_drag()
         self._sync_clock_timer()
         # 隐藏时释放各面板背景位图缓存，降低常驻内存
         for w in (getattr(self, "panel", None), getattr(self, "header", None),
@@ -778,6 +804,8 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         self.save_geometry()
 
     def eventFilter(self, obj, ev):
+        if isinstance(obj, GroupHeader) or obj is self.sticky:
+            return self._group_mouse(obj, ev)
         if obj in (self.content, self.scroll.viewport()) and ev.type() in (
                 QEvent.Resize, QEvent.LayoutRequest, QEvent.Show):
             self._schedule_index()
@@ -978,6 +1006,7 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
             self.update()
 
     def _do_rebuild(self):
+        self._cancel_group_drag()
         # 数据变化时重建。搜索、滚动和收展只更新已有控件。
         self._drag_row = self._indicator = None
         self._rows = []
@@ -989,7 +1018,7 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
                 w.hide()
                 w.deleteLater()
 
-        months: dict[int, dict[int, list]] = {}
+        tree = {}
         recurs, reminds, links, programs = [], [], [], []
         for it in self.app.store.items:
             if it["type"] == "recur":
@@ -1001,39 +1030,64 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
             elif it["type"] == "program":
                 programs.append(it)
             else:
-                cd = core.parse_dt(it.get("created"))
-                d = cd.date() if cd else date.today()
-                months.setdefault(d.year, {}).setdefault(d.month, []).append(it)
+                node = tree
+                for segment in core.group_path(it):
+                    node = node.setdefault(segment, {})
+                node.setdefault(None, []).append(it)
 
         self._rebuild_reminder_bar(reminds)
         self._hint = QLabel(alignment=Qt.AlignCenter, wordWrap=True)
         self._hint.setStyleSheet(f"color:{self.t['done_text']};padding:18px 8px;")
         self.content_lay.addWidget(self._hint)
-        for year in sorted(months, reverse=True):
-            ykey = f"y{year}"
-            ylay = self._add_group(self.content_lay, ykey, tr("{y}年").format(y=year))
-            for month in sorted(months[year], reverse=True):
-                key = f"m{year}_{month:02d}"
-                lay = self._add_group(ylay, key, tr("{m}月").format(m=month), ykey)
-                self._add_rows(lay, key, self._sorted_items(months[year][month], False))
-        if recurs:
-            self._add_section("recur", tr("循环任务"), recurs)
-        if links:
-            self._add_section("link", tr("网址直达"), links)
-        if programs:
-            self._add_section("program", tr("程序直达"), programs)
+        self._ungrouped = None
+        if None in tree:
+            self._ungrouped = QWidget()
+            self.content_lay.addWidget(self._ungrouped)
+            direct = QVBoxLayout(self._ungrouped)
+            direct.setContentsMargins(0, 0, 0, 0)
+            direct.setSpacing(1)
+            self._add_rows(direct, "root", self._sorted_items(tree[None], False))
+        sections = {"recur": (tr("循环任务"), recurs), "link": (tr("网址直达"), links),
+                    "program": (tr("程序直达"), programs)}
+        self._add_work_groups(self.content_lay, tree, sections=sections)
         self.content_lay.addStretch()
         self._apply_search(rebuilt=True)
         self._apply_corners()
 
-    def _add_group(self, layout, key, title, parent_key=None):
+    def _add_work_groups(self, layout, tree, path=(), parent_key=None, sections=None):
+        segments = sorted((s for s in tree if s is not None), key=core.group_sort_key)
+        groups = {core.group_key(path + (s,)): s for s in segments}
+        if sections:
+            groups.update((k, None) for k, (_, items) in sections.items() if items)
+        # 只替换已排序的槽位，新分栏仍按默认位置插入，空分栏不占位。
+        orders = self.app.config.get("window", "group_order", default={})
+        saved = orders.get(parent_key or "root", []) if isinstance(orders, dict) else []
+        known = dict.fromkeys(k for k in saved if isinstance(k, str) and k in groups) \
+            if isinstance(saved, list) else {}
+        ordered = iter(known)
+        for slot in groups:
+            key = next(ordered) if slot in known else slot
+            segment = groups[key]
+            if segment is None:
+                self._add_section(key, *sections[key])
+                continue
+            parts = path + (segment,)
+            title = core.group_default_title(key, segment)
+            inner = self._add_group(layout, key, title, parent_key, len(parts))
+            self._group_headers[key].parts = parts
+            node = tree[segment]
+            if None in node:
+                self._add_rows(inner, key, self._sorted_items(node[None], False))
+            self._add_work_groups(inner, node, parts, key)
+
+    def _add_group(self, layout, key, title, parent_key=None, depth=1):
         self.expanded.setdefault(key, True)
         header = GroupHeader(self, title, key, parent_key)
         self._group_headers[key] = header
         layout.addWidget(header)
         layout.addWidget(header.container)
         inner = QVBoxLayout(header.container)
-        inner.setContentsMargins(6 if parent_key else 10, 0, 0, 2)
+        inner.setContentsMargins(10 if depth == 1 else 6 if depth <= 4 else 0, 0, 0, 2)
         inner.setSpacing(1)
         return inner
 
@@ -1069,6 +1123,7 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
             self._apply_search()
 
     def _apply_search(self, *, rebuilt=False):
+        self._cancel_group_drag()
         query = self.search.text().strip().casefold()
         if query != self._query:
             if not self._query:
@@ -1089,7 +1144,12 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
             row.setVisible(visible)
             if visible:
                 matched.add(row.group_key)
-        for key in list(matched):
+        if self._ungrouped is not None:
+            self._ungrouped.setVisible("root" in matched)
+        # 子分栏在父分栏之后插入，反向遍历一次即可覆盖任意深度。
+        for key in reversed(self._group_headers):
+            if key not in matched:
+                continue
             parent = self._group_headers[key].parent_key
             if parent:
                 matched.add(parent)
@@ -1127,6 +1187,14 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         if self._pending_scroll is not None:
             bar.setValue(self._pending_scroll)
             self._pending_scroll = None
+        if self._moved_group is not None:
+            moved = self._group_headers.get(self._moved_group)
+            self._moved_group = None
+            if moved and moved.isVisibleTo(self.content):
+                # 目标分栏展开后可能很长，松手后仍让被拖动的标题留在视口内。
+                top = moved.mapTo(self.content, QPoint()).y()
+                if top < bar.value() or top + moved.height() > bar.value() + self.scroll.viewport().height():
+                    bar.setValue(max(0, top - moved.height()))
         if not bar.maximum() or not self.scroll.isVisible():
             self._clear_sticky()
             return
@@ -1140,6 +1208,8 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         self._update_sticky()
 
     def _update_sticky(self):
+        if self._group_press and self._group_press[0] is self.sticky:
+            return
         bar = self.scroll.verticalScrollBar()
         offset = bar.value()
         index = bisect_right(self._header_offsets, offset) - 1
@@ -1156,10 +1226,7 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
             self._sticky_key = None
             return
         if self._sticky_key != key:
-            title = header.title.text()
-            if header.parent_key:
-                year = self._group_headers[header.parent_key].title.text()
-                title = f"{year}  /  {title}"
+            title = header.breadcrumb
             self.sticky.setToolTip(tr("收起「{group}」").format(group=title))
             # 窄窗口优先保留完整年月，避免把区分月份的末尾文字省略掉。
             font = QFont(header.title.font())
@@ -1169,7 +1236,7 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
             if needed > width:
                 font.setPointSize(max(8, int(font.pointSizeF() * (width - 6) / needed)))
             self.sticky.setFont(font)
-            self.sticky.setText(QFontMetrics(font).elidedText(title, Qt.ElideMiddle, width))
+            self.sticky.setText(QFontMetrics(font).elidedText(title, Qt.ElideMiddle, width).replace("&", "&&"))
             self._sticky_key = key
         # 下一个组头从下方将旧标题推出，不遮挡新组头。吸顶条不参与内容布局。
         y = 0
@@ -1239,6 +1306,150 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         states = {k: self.expanded[k] for k in self._group_headers}
         self.app.config.set("window", "expanded", states)
 
+    # 标题与吸顶条共用手势。轻点在松开时收展，拖动只操作同一父级。
+    def _group_mouse(self, obj, event):
+        kind = event.type()
+        if kind == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
+            key = self._sticky_key if obj is self.sticky else obj.key
+            if key in self._group_headers:
+                self._group_press = (obj, key, global_point(event))
+                return True
+        if not self._group_press or self._group_press[0] is not obj:
+            return False
+        if kind in (QEvent.UngrabMouse, QEvent.Hide, QEvent.WindowDeactivate):
+            self._cancel_group_drag()
+            return False
+        if kind not in (QEvent.MouseMove, QEvent.MouseButtonRelease):
+            return False
+        if kind == QEvent.MouseButtonRelease and event.button() != Qt.LeftButton:
+            return False
+        _, key, start = self._group_press
+        point = global_point(event)
+        dragging = self._group_scroll.isActive()
+        if not dragging and (point - start).manhattanLength() >= QApplication.startDragDistance():
+            dragging = True
+            obj.setCursor(Qt.ClosedHandCursor)
+            self._drop_line.setStyleSheet(f"background:{self.t['accent']};border-radius:1px;")
+            self._group_scroll.start()
+        order = self._group_drop(key, point) if dragging else None
+        if kind == QEvent.MouseButtonRelease:
+            self._cancel_group_drag()
+            if order:
+                self._save_group_order(key, order)
+            elif not dragging and obj.rect().contains(obj.mapFromGlobal(point)):
+                self.toggle_group(key)
+            else:
+                self._update_sticky()
+        return True
+
+    def _cancel_group_drag(self):
+        if self._group_press:
+            self._group_press[0].setCursor(Qt.PointingHandCursor)
+            self._group_press = None
+            self._group_scroll.stop()
+            self._drop_line.hide()
+
+    def _scroll_group_drag(self):
+        if not self._group_press:
+            return
+        view = self.scroll.viewport()
+        point = QCursor.pos()
+        pos = view.mapFromGlobal(point)
+        if not view.rect().contains(pos):
+            self._drop_line.hide()
+            return
+        step = -12 if pos.y() < 24 else 12 if pos.y() >= view.height() - 24 else 0
+        if step:
+            bar = self.scroll.verticalScrollBar()
+            bar.setValue(bar.value() + step)
+            self._group_drop(self._group_press[1], point)
+
+    def _group_drop(self, key, point):
+        view = self.scroll.viewport()
+        pos = view.mapFromGlobal(point)
+        self._drop_line.hide()
+        if not view.rect().contains(pos):
+            return
+        source = self._group_headers[key]
+        siblings = [h for h in self._group_headers.values() if h.parent_key == source.parent_key]
+        visible = [h for h in siblings if not h.isHidden()]
+        if len(visible) < 2 or source not in visible:
+            return
+        first, last = visible[0], visible[-1]
+        bottom = last if last.container.isHidden() else last.container
+        end = bottom.mapTo(view, QPoint(0, bottom.height())).y()
+        if pos.y() < first.mapTo(view, QPoint()).y() - 4 or (source.parent_key and pos.y() > end + 4):
+            return
+        old = visible.index(source)
+        visible.remove(source)
+        dst = next((i for i, h in enumerate(visible)
+                    if pos.y() < h.mapTo(view, h.rect().center()).y() + int(i < old)), len(visible))
+        if old == dst:
+            return
+        boundary = visible[dst].mapTo(view, QPoint()).y() if dst < len(visible) else end
+        x = first.mapTo(view, QPoint()).x()
+        self._drop_line.setGeometry(x, max(0, min(view.height() - 3, boundary - 2)),
+                                    view.width() - x, 3)
+        self._drop_line.show()
+        self._drop_line.raise_()
+        visible.insert(dst, source)
+        # 搜索隐藏的分栏保留原来的槽位。
+        ordered = iter(visible)
+        return [h.key if h.isHidden() else next(ordered).key for h in siblings]
+
+    def _save_group_setting(self, field, key, value):
+        config = self.app.config
+        window = config.get("window")
+        old = window.get(field)
+        updated = dict(old) if isinstance(old, dict) else {}
+        if value is None:
+            updated.pop(key, None)
+        else:
+            updated[key] = value
+        window[field] = updated
+        if not config.save():
+            if old is None:
+                window.pop(field)
+            else:
+                window[field] = old
+            Toast.show_text(tr("保存失败，原数据未改动。请检查磁盘空间和写入权限后重试。"))
+            self._update_sticky()
+            return False
+        return True
+
+    def _save_group_order(self, key, order):
+        parent = self._group_headers[key].parent_key or "root"
+        if not self._save_group_setting("group_order", parent, order):
+            return
+        self._pending_scroll = self.scroll.verticalScrollBar().value()
+        self._moved_group = key
+        self.refresh(fit=False)
+
+    def _rename_group(self, key, reset=False):
+        header = self._group_headers.get(key)
+        if not header:
+            return
+        name = ""
+        if not reset:
+            name, ok = InputDialog.get_text(
+                self, self.t, tr("自定义分栏名称"),
+                tr("仅修改显示名称，留空恢复默认名称。"), text=header.full_title)
+            if not ok or key not in self._group_headers:
+                return
+            name = name.strip()
+        if not name or name == header.default_title:
+            name = None
+        if not self._save_group_setting("group_names", key, name):
+            return
+        # 父级在前，逐层更新路径，不重建事项或重置滚动位置。
+        changed = {key}
+        for h in self._group_headers.values():
+            if h.key == key or h.parent_key in changed:
+                h.update_title()
+                changed.add(h.key)
+        self._sticky_key = None
+        self._update_sticky()
+
     def set_all_groups(self, expanded):
         """全部操作包括搜索暂时隐藏的分组，更新一次配置，不重建事项。"""
         if not self._group_headers:
@@ -1274,10 +1485,33 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         if self.app.config.get("window", "compact"):
             return
         menu = styled_menu(self)
+        if key == "reminder":
+            menu.addAction(icon("bell", self.t["text"]), tr("添加提醒")).triggered.connect(
+                lambda: self.app.add_reminder())
         if key in self._group_headers:
+            header = self._group_headers[key]
+            special = {"recur": ("repeat", "添加循环任务"), "link": ("link", "添加网址直达"),
+                       "program": ("play", "添加程序直达")}
+            if key in special:
+                symbol, text = special[key]
+                menu.addAction(icon(symbol, self.t["text"]), tr(text)).triggered.connect(
+                    lambda: self.app.add_item(key))
+            else:
+                parts = header.parts
+                for kind, symbol, text in (("todo", "plus", "在这里开始新工作"),
+                                           ("record", "clock", "登记以往工作（选择时间）"),
+                                           ("import", "folder", "批量导入项目…")):
+                    menu.addAction(icon(symbol, self.t["text"]), tr(text)).triggered.connect(
+                        lambda checked=False, action=kind: self.app.create_in_group(parts, action))
+            menu.addSeparator()
             label = tr("收起此分栏") if self.is_group_open(key) else tr("展开此分栏")
             name = "down" if self.is_group_open(key) else "right"
             menu.addAction(icon(name, self.t["text"]), label).triggered.connect(lambda: self.toggle_group(key))
+            menu.addAction(icon("edit", self.t["text"]), tr("自定义分栏名称")).triggered.connect(
+                lambda: self._rename_group(key))
+            if header.full_title != header.default_title:
+                menu.addAction(icon("undo", self.t["text"]), tr("恢复默认分栏名称")).triggered.connect(
+                    lambda: self._rename_group(key, reset=True))
         self.add_group_actions(menu)
         run_qt(menu, global_pos)
         menu.deleteLater()
@@ -1298,7 +1532,7 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         todos = sorted((i for i in items if i["type"] == "todo"),
                        key=lambda i: (i.get("done", False), i.get("order", 0)))
         records = sorted((i for i in items if i["type"] == "record"),
-                         key=lambda i: i.get("created", ""), reverse=True)
+                         key=core.archive_time, reverse=True)
         others = sorted((i for i in items if i["type"] not in ("todo", "record")),
                         key=lambda i: i.get("created", ""), reverse=True)
         return todos + records + others
@@ -1409,6 +1643,8 @@ class FloatWindow(_EdgeResizableMixin, QWidget):
         core.log.info(f"手动排序: {row.item['title']} -> 第{target + 1}位")
 
     def _find_group_container(self, key):
+        if key == "root":
+            return self._ungrouped
         if key == "reminder":
             return self.reminder_panel
         header = self._group_headers.get(key)

@@ -7,10 +7,10 @@ from unittest.mock import Mock, patch
 
 from test_beta1 import FakeApp
 from test_beta2 import layout
-from test_beta3 import AppCase
-from qt_compat.QtCore import QPoint, Qt
+from test_beta3 import AppCase, wait_until
+from qt_compat.QtCore import QDateTime, QPoint, Qt
 from qt_compat.QtTest import QTest
-from qt_compat.QtWidgets import QFileDialog
+from qt_compat.QtWidgets import QFileDialog, QLabel, QListWidget, QPushButton
 import core
 import editor
 import main
@@ -21,6 +21,181 @@ from widgets import ConfirmDialog, Toast
 
 
 class Acceptance(AppCase):
+    def test_group_quick_creation(self):
+        a, w = self.app, self.w
+        a.create_in_group = main.App.create_in_group.__get__(a)
+        rule = a.config.get("folder_rules", "rules")[1]
+        original = core.new_item("record", "旧项目", folder_rule=rule["name"])
+        original["filing"] = core.make_filing(rule, self.now.date().replace(year=2024, month=2), "旧项目")
+        a.store.add(original)
+        key = "g:财务/2024年/2月"
+        a.config.set("window", "group_names", {key: "结算"})
+        w.refresh()
+        layout()
+
+        def choose(name):
+            with patch.object(main_window, "run_qt", side_effect=lambda m, p: next(
+                    act for act in m.actions() if act.text() == name).trigger()):
+                w.show_group_menu(QPoint(), key)
+            return next(d for d in w.findChildren(editor.ItemEditDialog) if d.isVisible())
+
+        self.now = self.now.replace(day=31)
+        d = choose("在这里开始新工作")
+        self.assertIn("结算", d.group_preview.text())
+        self.assertEqual(d.archive_date.dateTime().toString("yyyy-MM-dd"), "2024-02-29")
+        d.title_edit.setText("报表")
+        d._save()
+        todo = a.store.items[-1]
+        self.assertEqual(todo["created"], core.dt_str(self.now))
+        self.assertEqual(core.group_path(todo), core.group_path(original))
+        self.assertEqual(todo["folder_rule"], rule["name"])
+        self.assertFalse(todo["deadline"])
+        a.config.get("folder_rules", "rules").pop(1)
+        d = choose("登记以往工作（选择时间）")
+        self.assertTrue(d.time_custom.isChecked())
+        self.assertIn("快照", d.folder_mode.currentText())
+        d.record_time.setDateTime(QDateTime(self.now))
+        self.assertIn("其他分栏", d.group_preview.text())
+        d.record_time.setDateTime(QDateTime(self.now.replace(year=2024, month=2, day=20)))
+        d.title_edit.setText("凭证")
+        d._save()
+        self.assertEqual(core.group_path(a.store.items[-1]), core.group_path(original))
+        self.assertTrue(a.store.items[-1]["created"].startswith("2024-02-20"))
+
+    def test_group_import_and_special_menus(self):
+        a, w = self.app, self.w
+        a.create_in_group = main.App.create_in_group.__get__(a)
+        a.store.items[0]["created"] = "2023-04-01 08:00"
+        for kind in ("recur", "link", "program", "remind"):
+            a.store.items.append(core.new_item(kind, "测试"))
+        w.refresh()
+        layout()
+
+        def choose(key, name):
+            with patch.object(main_window, "run_qt", side_effect=lambda m, p: next(
+                    act for act in m.actions() if act.text() == name).trigger()):
+                w.show_group_menu(QPoint(), key)
+
+        a.add_item = Mock()
+        for key, label in (("recur", "添加循环任务"), ("link", "添加网址直达"), ("program", "添加程序直达")):
+            choose(key, label)
+            a.add_item.assert_called_with(key)
+        a.add_reminder = Mock()
+        choose("reminder", "添加提醒")
+        a.add_reminder.assert_called_once()
+        for name in ("甲", "乙"):
+            (self.base / name).mkdir()
+
+        def preview(dialog):
+            wait_until(dialog.browse.isEnabled)
+            self.assertIn("2023年  ›  4月", dialog.tree.topLevelItem(0).text(3))
+            self.submit(dialog)
+
+        with patch.object(QFileDialog, "getExistingDirectory", return_value=str(self.base)), \
+                patch.object(main, "run_qt", side_effect=preview):
+            choose("m2023_04", "批量导入项目…")
+        for it in a.store.items[-2:]:
+            self.assertEqual(core.group_path(it), ["2023年", "4月"])
+            self.assertTrue(Path(it["folder"]).is_dir())
+
+    def test_rule_groups_preview_and_snapshot(self):
+        a = self.app
+        sw = self.settings()
+        sw.rule_combo.setCurrentIndex(1)
+        self.assertIn("财务  ›  2026年  ›  8月", sw.group_preview.text())
+        d = editor.ItemEditDialog(self.w, a.t, "record", record_now=False)
+        d.folder_mode.setCurrentIndex(d.folder_mode.findData("rule:1"))
+        d.title_edit.setText("海报")
+        d.record_time.setDateTime(QDateTime(self.now.replace(year=2025, month=10)))
+        self.assertIn("财务  ›  2025年  ›  10月  ›  海报", d.group_preview.text())
+        d.saved.connect(a._commit_new_item)
+        d._save()
+        work = a.store.items[-1]
+        sw.group_depth.setCurrentIndex(sw.group_depth.findData(2))
+        sw.rule_combo.setCurrentIndex(0)
+        self.assertEqual(sw.group_depth.currentData(), -1)
+        sw.rule_combo.setCurrentIndex(1)
+        self.assertEqual(sw.group_depth.currentData(), 2)
+        d = editor.ItemEditDialog(self.w, a.t, "todo")
+        d.folder_mode.setCurrentIndex(d.folder_mode.findData("rule:1"))
+        d.title_edit.setText("短分栏")
+        d.saved.connect(a._commit_new_item)
+        d._save()
+        self.assertEqual(core.group_path(a.store.items[-1]), ["财务", "2026年"])
+        a.config.get("folder_rules", "rules").pop(1)
+        d = editor.ItemEditDialog(self.w, a.t, "record", work)
+        d._save()
+        for fmt in ("json", "csv"):
+            saved, = core.import_file(core.export_items([work], fmt))
+            self.assertEqual(core.group_path(saved), ["财务", "2025年", "10月"])
+        path = core.create_bound_folder(work, str(self.base), a.config.get("folder_rules"))
+        self.assertEqual(Path(path), self.base / "财务" / "2025年" / "10月" / "海报")
+
+    def test_nested_groups_search_and_sticky(self):
+        w, a = self.w, self.app
+        for month in (2, 10):
+            for n in range(14):
+                item = core.new_item("todo", f"海报{month}-{n}")
+                item["filing"] = core.make_filing(core.EXAMPLE_FOLDER_RULES[0],
+                                                  self.now.date().replace(month=month), item["title"])
+                a.store.items.append(item)
+        item = core.new_item("todo", "直接显示")
+        item["filing"] = core.make_filing({"levels": [{"template": "{name}"}]},
+                                          self.now.date(), item["title"])
+        a.store.items.append(item)
+        w.refresh()
+        layout()
+        self.assertEqual(w._rows[0].group_key, "root")
+        keys = list(w._group_headers)
+        key = "g:财务/2026年/10月"
+        self.assertLess(keys.index(key), keys.index("g:财务/2026年/2月"))
+        w.scroll.verticalScrollBar().setValue(w._group_headers[key].mapTo(w.content, QPoint()).y() + 4)
+        layout()
+        self.assertEqual(w._sticky_key, key)
+        self.assertIn("财务  /  2026年  /  10月", w.sticky.toolTip())
+        w.toggle_group("g:财务")
+        w.search.setText("海报10-1")
+        QTest.qWait(200)
+        layout()
+        self.assertTrue(w._group_headers[key].container.isVisible())
+        w.search.clear()
+        layout()
+        self.assertFalse(w._group_headers[key].container.isVisible())
+
+    def test_recur_context_details_and_completion(self):
+        a = self.app
+        a.show_detail = main.App.show_detail.__get__(a)
+
+        def details(menu, _pos):
+            next(act for act in menu.actions() if act.text() == "详情").trigger()
+
+        for period in ("long", "day", "week", "month", "quarter", "year"):
+            with self.subTest(period=period):
+                item = core.new_item("recur", "周期验证", recur={"period": period, "time": "13:00"})
+                item["completed_instances"] = ["2025-06-01 09:00"]
+                with patch.object(main, "run_qt", side_effect=details):
+                    a.item_context_menu(item, QPoint(10, 10))
+                layout()
+                dialog, = [d for d in self.w.findChildren(editor.DetailDialog) if d.isVisible()]
+                texts = [l.text() for l in dialog.findChildren(QLabel)]
+                expected = "不提醒" if period == "long" else core.dt_str(core.next_occur(item, self.now))
+                self.assertTrue(any(expected in text for text in texts))
+                self.assertEqual(dialog.findChild(QListWidget).item(0).text(), "2025-06-01 09:00")
+                dialog.close()
+                dialog.deleteLater()
+                layout()
+
+        item = core.new_item("recur", "每日", recur={"period": "day", "time": "09:00"})
+        item["created"] = core.dt_str(self.now - timedelta(days=1))
+        a.store.add(item)
+        dialog = editor.DetailDialog(self.w, a.t, a.store, item, a.config)
+        dialog.show()
+        next(b for b in dialog.findChildren(QPushButton) if b.text() == "完成当期任务").click()
+        layout()
+        self.assertEqual(item["completed_instances"], ["2026-08-05 09:00"])
+        self.assertTrue(any("2026-08-06 09:00" in label.text() for label in dialog.findChildren(QLabel)))
+        dialog.close()
+
     def test_compact_start_has_transparency_before_native_corners(self):
         self.w.hide()
         self.w.deleteLater()

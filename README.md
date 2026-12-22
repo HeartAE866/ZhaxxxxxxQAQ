@@ -15,7 +15,7 @@ A frameless, frosted-glass floating widget on your desktop: auto-created project
 
 ## v1.4.1 · 下载
 
-本版统一了界面图标，并为检查更新和下载增加 Gitee 自动回退。[查看更新日志](docs/RELEASE_NOTES_v1.4.1.md)
+本版包含程序多选、规则分栏、批量归类、安全卸载、统一图标和 Gitee 更新回退。已安装早期 v1.4.1 的用户请先备份数据、退出托盘，再手动下载对应版本覆盖原目录。同版本号不会触发自动更新，请勿先卸载。[查看更新日志](docs/RELEASE_NOTES_v1.4.1.md)
 
 | Windows 64 位系统 | 安装版 | 便携版 |
 | --- | --- | --- |
@@ -64,7 +64,7 @@ A frameless, frosted-glass floating widget on your desktop: auto-created project
 - **Data management**: full-text search, type filters, JSON/CSV export/import (duplicate-safe), guarded deletion, tag manager, recurring history
 - **🌐 Bilingual**: Simplified Chinese / English UI, switchable in Settings → Personalization
 - **🔄 Auto-update**: updates use GitHub with Gitee fallback. Use Settings → About to check manually or turn off startup checks.
-- **v1.4.1 installers** weigh 27.4 MiB for standard x64 and 26.3 MiB for the Windows 7 x64 edition.
+- **v1.4.1 installers** weigh 27.9 MiB for standard x64 and 26.8 MiB for the Windows 7 x64 edition.
 
 ![Settings](docs/screenshots/settings_en.png)
 

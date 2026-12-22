@@ -6,6 +6,7 @@ from contextlib import contextmanager
 QT5 = sys.version_info[:2] == (3, 8)
 if QT5:
     import PySide2
+    from shiboken2 import isValid as is_valid
     from PySide2.QtCore import QCoreApplication, Qt
     from PySide2.QtGui import QFontDatabase, QGuiApplication
 
@@ -17,6 +18,7 @@ if QT5:
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
 else:
     from PySide6.QtGui import QFontDatabase
+    from shiboken6 import isValid as is_valid
 
 
 def font_families():

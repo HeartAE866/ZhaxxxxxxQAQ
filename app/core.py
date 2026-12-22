@@ -19,7 +19,9 @@ import traceback
 import uuid
 import webbrowser
 import winreg
+from copy import deepcopy
 from datetime import datetime, timedelta
+from folder_safety import SHORTCUT_TYPES, path_key, removable_folders
 
 # ---------------------------------------------------------------- 路径
 if getattr(sys, "frozen", False):
@@ -316,6 +318,7 @@ class Config:
     def __init__(self, path=CONFIG_PATH):
         self.path = path
         self.data = json.loads(json.dumps(DEFAULT_CONFIG))
+        self._load_failed = False
         loaded = {}
         if os.path.exists(path):
             try:
@@ -326,6 +329,7 @@ class Config:
                     loaded = raw
                     self._merge(self.data, loaded)
             except Exception:
+                self._load_failed = True
                 log.error("读取 config.json 失败:\n" + traceback.format_exc())
         self._migrate(loaded)
         if self._migrate_theme_images():
@@ -426,6 +430,9 @@ class Config:
         self.save()
 
     def save(self):
+        if self._load_failed:
+            log.error("原配置读取失败，已阻止覆盖 config.json")
+            return False
         return _write_json(self.path, self.data, indent=2)
 
 
@@ -435,7 +442,6 @@ PERIODS = {"day": "每天", "week": "每周", "month": "每月", "quarter": "每
            "year": "每年", "long": "长期"}
 TYPE_NAMES = {"record": "工作记录", "todo": "待办事项", "recur": "循环任务",
               "remind": "提醒", "link": "网址直达", "program": "程序直达"}
-SHORTCUT_TYPES = ("link", "program")
 
 
 def type_name(key: str) -> str:
@@ -573,11 +579,107 @@ class DataStore:
     def save(self):
         return self._write(self.items)
 
+    def reclassify(self, changes):
+        """只更新归档信息。写入成功后再同步已打开窗口引用的原对象。"""
+        if not changes or any(it["type"] not in ("record", "todo") for it, _ in changes):
+            return False
+        return self._commit_edits({id(it): dict(it, filing=filing) for it, filing in changes})
+
+    def _commit_edits(self, edits, added=()):
+        """一次写入后就地同步原对象，保留编辑窗口和提醒队列的引用。"""
+        if not edits.keys() <= {id(i) for i in self.items}:
+            return False
+        updated = [edits.get(id(i), i) for i in self.items]
+        updated.extend(added)
+        if not self._write(updated):
+            return False
+        replaced = []
+        for item in self.items:
+            if id(item) in edits:
+                replaced.append(item.copy())
+                item.clear()
+                item.update(edits[id(item)])
+        self.items.extend(added)
+        self._remove_unused_copies(replaced)
+        return True
+
     def replace_items(self, items: list[dict]) -> bool:
         """批量变更先一次性写入磁盘，成功后再更新内存。"""
         if not self._write(items):
             return False
+        previous = self.items
         self.items = items
+        self._remove_unused_copies(previous)
+        return True
+
+    def shortcut_copy(self, item):
+        """数据中只保存随机文件名，便携版移动整个 data 后仍可用。"""
+        name = item.get("program_copy")
+        if (item.get("type") != "program" or not isinstance(name, str)
+                or not re.fullmatch(r"[0-9a-f]{32}\.lnk", name)):
+            return ""
+        return os.path.join(os.path.dirname(self.path), "program_shortcuts", name)
+
+    def program_target(self, item):
+        copy = self.shortcut_copy(item)
+        return copy if copy and os.path.isfile(copy) else item.get("program_path") or ""
+
+    def _remove_unused_copies(self, previous):
+        paths = {self.shortcut_copy(i) for i in previous if i.get("program_copy")}
+        paths.discard("")
+        if not paths:
+            return
+        paths.difference_update(self.shortcut_copy(i) for i in self.items)
+        sources = {path_key(i["program_path"]) for i in self.items if i.get("program_path")}
+        for path in paths:
+            try:
+                folder = os.path.dirname(path)
+                if (path_key(path) not in sources and os.path.isfile(path)
+                        and not os.lstat(folder).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                    os.remove(path)
+            except OSError:
+                log.exception("无法清理快捷方式副本 %s", path)
+
+    def save_programs(self, changes, refresh=False):
+        """一次提交 [(原事项或 None, 新字段)]。失败时仅移除本次创建的文件。"""
+        known = {path_key(i["program_path"]) for i in self.items
+                 if i.get("type") == "program" and i.get("program_path")}
+        edits, added, created = {}, [], []
+        try:
+            for old, fields in changes:
+                draft = {**(old or {}), **fields}
+                source = draft["program_path"]
+                key = path_key(source)
+                if old is None:
+                    if key in known:
+                        raise ValueError("Duplicate program")
+                    known.add(key)
+                    added.append(draft)
+                else:
+                    edits[id(old)] = draft
+                copy = self.shortcut_copy(old or {})
+                if (not refresh and copy and os.path.isfile(copy)
+                        and source == old.get("program_path")):
+                    continue
+                if not program_path(source):
+                    raise ValueError("Unavailable program")
+                draft.pop("program_copy", None)
+                if source.lower().endswith(".lnk"):
+                    draft["program_copy"] = uuid.uuid4().hex + ".lnk"
+                    target = self.shortcut_copy(draft)
+                    folder = os.path.dirname(target)
+                    os.makedirs(folder, exist_ok=True)
+                    if os.lstat(folder).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                        raise OSError("Invalid shortcut directory")
+                    with open(source, "rb") as src, open(target, "xb") as dst:
+                        created.append(draft)
+                        shutil.copyfileobj(src, dst)
+            if not self._commit_edits(edits, added):
+                raise OSError("Cannot save programs")
+        except (OSError, ValueError):
+            log.exception("保存程序直达失败")
+            self._remove_unused_copies(created)
+            return False
         return True
 
     def add(self, item: dict):
@@ -774,48 +876,20 @@ def unique_path(path: str) -> str:
 
 
 def item_date(item: dict):
-    """事项所属日期：一律按创建时间归档（创建文件夹时用）。"""
+    """新工作保留归档日期，旧记录仍按原创建时间归档。"""
+    if item.get("filing"):
+        return datetime.strptime(item["filing"]["date"], "%Y-%m-%d").date()
     return (parse_dt(item.get("created")) or now()).date()
 
 
-def path_key(path: str) -> str:
-    return os.path.normcase(os.path.abspath(path))
-
-
-def removable_folders(selected, items, base=None):
-    """只允许移除本应用生成的目录。不得连带移除其他绑定、程序或其上级目录。"""
-    candidates = [it["folder"] for it in selected if it.get("folder_source") == "generated"
-                  and it.get("folder") and it["type"] not in SHORTCUT_TYPES]
-    if not candidates:
-        return []
-    root = path_key(os.path.realpath(base)) if base else None
-    removing = {it["id"] for it in selected}
-    protected = set()
-    for item in items:
-        folder = item.get("folder")
-        if folder and (item.get("folder_source") != "generated" or item["id"] not in removing):
-            protected.add(path_key(os.path.realpath(folder)))
-        if item.get("program_path"):
-            protected.add(path_key(os.path.realpath(item["program_path"])))
-    result = []
-    for path in dict.fromkeys(candidates):
-        # Python 3.8 没有 isjunction。拒绝任何重解析点，读取失败时也保留目录。
-        try:
-            info = os.lstat(path)
-        except (OSError, ValueError):
-            continue
-        if not stat.S_ISDIR(info.st_mode) or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-            continue
-        key = path_key(os.path.realpath(path))
-        if os.path.dirname(key) == key:
-            continue
-        if root and (key == root or not key.startswith(os.path.join(root, ""))):
-            continue
-        if any(key == p or p.startswith(os.path.join(key, ""))
-               or key.startswith(os.path.join(p, "")) for p in protected):
-            continue
-        result.append(path)
-    return result
+def archive_time(item):
+    """归档顺序独立于原始创建时间。旧记录沿用创建时刻。"""
+    filing = item.get("filing") or {}
+    created = item.get("created") or ""
+    if not filing:
+        return created
+    clock = filing.get("time") or created[11:16] or "00:00"
+    return filing["date"] + " " + clock
 
 
 def delete_folders(folders):
@@ -873,6 +947,146 @@ def render_folder_template(tpl: str, d, name: str) -> str:
              .replace("{D}", str(d.day)).replace("{name}", name))
 
 
+def rule_templates(rule):
+    return [level.get("template") or "" for level in rule.get("levels") or DEFAULT_FOLDER_RULES]
+
+
+def rule_depths(rule):
+    """返回当前深度、自动深度和最大深度。项目末级始终显示为行。"""
+    templates = rule_templates(rule)
+    limit = len(templates) - int("{name}" in templates[-1])
+    auto = min(3, next((i for i, tpl in enumerate(templates) if "{name}" in tpl), limit))
+    value = rule.get("group_depth")
+    return (min(value, limit) if type(value) is int and value >= 0 else auto), auto, limit
+
+
+def folder_segments(templates, day, title):
+    name = sanitize_name(title)
+    return [sanitize_name(render_folder_template(t, day, name)) for t in templates]
+
+
+def make_filing(rule, day, title):
+    """分栏用保存时的渲染结果。尚未生成的工作目录也不再依赖可变的规则名。"""
+    templates = rule_templates(rule)
+    depth = rule_depths(rule)[0]
+    return {"date": day.isoformat(), "templates": templates,
+            "groups": folder_segments(templates[:depth], day, title)}
+
+
+def directory_plan(item, rules=None):
+    """重新归类只调整显示，即使尚未生成目录，也保留原来的生成规则和日期。"""
+    filing = item.get("filing") or {}
+    if filing.get("directory"):
+        return filing["directory"]
+    templates = filing.get("templates")
+    if not templates:
+        idx = folder_rule_index(rules, item.get("folder_rule"))
+        templates = rule_templates(folder_rules_list(rules)[idx])
+    return {"templates": templates, "date": item_date(item).isoformat()}
+
+
+def group_path(item):
+    if item.get("filing"):
+        return item["filing"]["groups"]
+    day = item_date(item)
+    return [f"{day.year}年", f"{day.month}月"]
+
+
+def group_key(parts):
+    """保留年月分栏原有的展开状态。文件夹名中的路径分隔符已经被替换。"""
+    if len(parts) <= 2 and re.fullmatch(r"[0-9]{4}年", parts[0]):
+        year = parts[0][:-1]
+        if len(parts) == 1:
+            return "y" + year
+        if re.fullmatch(r"([1-9]|1[0-2])月", parts[1]):
+            return f"m{year}_{int(parts[1][:-1]):02d}"
+    return "g:" + "/".join(parts)
+
+
+def group_default_title(key, title):
+    if key.startswith("y"):
+        return tr("{y}年").format(y=title[:-1])
+    if key.startswith("m"):
+        return tr("{m}月").format(m=title[:-1])
+    return title
+
+
+def group_display_title(config, key, default):
+    """用原始分栏路径作键。显示名不参与目录生成、分组或排序。"""
+    name = config.get("window", "group_names", key) if config else None
+    return name if isinstance(name, str) and name.strip() else default
+
+
+def group_display_path(config, parts):
+    names = []
+    for i, part in enumerate(parts):
+        key = group_key(parts[:i + 1])
+        names.append(group_display_title(config, key, group_default_title(key, part)))
+    return names
+
+
+class GroupTarget:
+    """从分栏下的项目快照恢复规则和日期，不解析自定义显示名。"""
+
+    def __init__(self, config, items, parts):
+        self.parts = list(parts)
+        self.config = config
+        self.rules = deepcopy(folder_rules_list(config.get("folder_rules")))
+        self.index = None
+        depth = len(parts)
+        # 优先选择生成过此分栏的现行规则，再回退到项目保存的原规则。
+        candidates = []
+        for item in items:
+            if item["type"] not in ("todo", "record"):
+                continue
+            groups = group_path(item)
+            if groups[:depth] != self.parts:
+                continue
+            saved = item.get("filing")
+            templates = saved["templates"] if saved else rule_templates({})
+            candidates.append((item, templates, len(groups)))
+        if not candidates:
+            raise ValueError("Group no longer exists")
+        item, templates, count = candidates[0]
+        for sample, levels, size in candidates:
+            matches = [i for i, rule in enumerate(self.rules)
+                       if rule_templates(rule) == levels and rule_depths(rule)[0] >= depth]
+            if matches:
+                selected = (sample.get("filing") or {}).get("rule") or sample.get("folder_rule")
+                self.index = next((i for i in matches if self.rules[i].get("name") == selected), matches[0])
+                item, templates, count = sample, levels, size
+                break
+        if self.index is None:
+            self.index = len(self.rules)
+            self.rules.append({"name": tr("原分栏规则（快照）"), "group_depth": count,
+                               "levels": [{"template": t} for t in templates]})
+
+        # 只继承点击位置已经确定的年月日。上级分栏中缺少的部分按今天预填。
+        original = item_date(item)
+        today = now()
+        prefix = templates[:depth]
+        year = original.year if any("{Y}" in s for s in prefix) else today.year
+        month = original.month if any("{M}" in s for s in prefix) else today.month
+        day = original.day if any("{D}" in s for s in prefix) else today.day
+        self.when = today.replace(year=year, month=month, day=min(day, calendar.monthrange(year, month)[1]))
+        # 项目名出现在中间层时，固定已经选定的父目录，末级仍使用新项目名。
+        for i, tpl in enumerate(prefix):
+            if "{name}" in tpl:
+                self.rules[self.index]["levels"][i]["template"] = self.parts[i]
+
+    def contains(self, groups):
+        return groups[:len(self.parts)] == self.parts
+
+    def display(self, parts):
+        return "  ›  ".join(group_display_path(self.config, parts))
+
+
+def group_sort_key(label):
+    # 日期和含数字的层级按数值倒序，避免 10 月落在 2 月之后。
+    return tuple(-int(s) if i % 2 else s.casefold()
+                 for i, s in enumerate(re.split(r"([0-9]+)", label)))
+
+
 def create_bound_folder(item: dict, base_folder: str, rules=None,
                         rule_index: int = 0) -> str:
     """按用户配置的规则逐层生成并创建绑定文件夹路径（平行规则：rule_index 选择第几条）。"""
@@ -884,12 +1098,10 @@ def create_bound_folder(item: dict, base_folder: str, rules=None,
         return path
     rules_list = folder_rules_list(rules)
     rule = rules_list[min(max(rule_index, 0), len(rules_list) - 1)]
-    levels = rule.get("levels")
-    if not levels:
-        levels = [dict(t) for t in DEFAULT_FOLDER_RULES]
-    d = item_date(item)
-    segs = [sanitize_name(render_folder_template(l.get("template", ""), d, name))
-            for l in levels]
+    plan = directory_plan(item, rules) if item.get("filing") else None
+    templates = plan["templates"] if plan else rule_templates(rule)
+    day = datetime.strptime(plan["date"], "%Y-%m-%d").date() if plan else item_date(item)
+    segs = folder_segments(templates, day, item["title"])
     path = unique_path(os.path.join(base_folder, *segs) if segs else base_folder)
     os.makedirs(path, exist_ok=True)
     log.info(f"创建工作文件夹: {path}")
@@ -948,7 +1160,7 @@ CSV_FIELDS = ["id", "type", "title", "created", "deadline", "priority", "done",
               "remind_time", "notified_for",
               "recur_period", "recur_time", "recur_weekday", "recur_monthday",
               "recur_month", "completed_instances", "url", "bar_color",
-              "program_path", "folder_source", "program_icon"]
+              "program_path", "folder_source", "program_icon", "filing"]
 
 
 def _item_to_row(it: dict) -> dict:
@@ -969,6 +1181,7 @@ def _item_to_row(it: dict) -> dict:
         "program_path": it.get("program_path") or "",
         "program_icon": it.get("program_icon") or "",
         "folder_source": it.get("folder_source") or "",
+        "filing": json.dumps(it["filing"], ensure_ascii=False) if it.get("filing") else "",
     }
 
 
@@ -1002,6 +1215,7 @@ def _row_to_item(row: dict) -> dict:
         "program_path": row.get("program_path") or None,
         "program_icon": row.get("program_icon") or None,
         "folder_source": row.get("folder_source") or None,
+        **({"filing": json.loads(row["filing"])} if row.get("filing") else {}),
     }
 
 
@@ -1035,6 +1249,30 @@ def _validate_import(it):
         values = it.get(key, [])
         if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
             raise ValueError(f"Invalid {key}")
+    filing = it.get("filing")
+    if filing is not None:
+        if not isinstance(filing, dict) or not isinstance(filing.get("date"), str):
+            raise ValueError("Invalid filing")
+        datetime.strptime(filing["date"], "%Y-%m-%d")
+        if "time" in filing and (not isinstance(filing["time"], str)
+                                 or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", filing["time"])):
+            raise ValueError("Invalid filing time")
+        if "rule" in filing and not isinstance(filing["rule"], str):
+            raise ValueError("Invalid filing rule")
+        if "directory" in filing:
+            plan = filing["directory"]
+            if (not isinstance(plan, dict) or not isinstance(plan.get("date"), str)
+                    or not isinstance(plan.get("templates"), list) or not plan["templates"]
+                    or not all(isinstance(s, str) for s in plan["templates"])):
+                raise ValueError("Invalid directory plan")
+            datetime.strptime(plan["date"], "%Y-%m-%d")
+        for key in ("templates", "groups"):
+            parts = filing.get(key)
+            if not isinstance(parts, list) or not all(isinstance(p, str) for p in parts):
+                raise ValueError(f"Invalid filing {key}")
+        if (not filing["templates"] or len(filing["groups"]) > len(filing["templates"])
+                or any(not p or len(p) > 60 or _INVALID.search(p) for p in filing["groups"])):
+            raise ValueError("Invalid group path")
     for key in ("deadline", "remind_time"):
         if it.get(key) and not parse_dt(it[key]):
             raise ValueError(f"Invalid {key}")
@@ -1070,6 +1308,8 @@ def import_file(path: str) -> list[dict]:
         raise ValueError("Invalid items")
     for it in items:
         _validate_import(it)
+        # 导入文件不能指定本机管理的快捷方式副本。
+        it.pop("program_copy", None)
         # 外部文件不能授予本机删除目录的权限。
         if it.get("folder_source") == "generated" or (it.get("folder") and it.get("folder_source") != "imported"):
             it["folder_source"] = "manual"

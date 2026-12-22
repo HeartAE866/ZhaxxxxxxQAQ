@@ -7,7 +7,7 @@ import os
 from ctypes import wintypes
 from functools import lru_cache
 
-from qt_compat import QT5
+from qt_compat import QT5, is_valid
 from qt_compat.QtCore import (QBuffer, QByteArray, QIODevice, QObject, QRunnable, Qt,
                             QThreadPool, Signal, Slot)
 from qt_compat.QtGui import QImage, QImageReader, QPixmap, QPixmapCache
@@ -136,7 +136,12 @@ class _Lookup(QObject):
         except Exception:
             core.log.exception("无法读取程序图标")
             image = QImage()
-        self.loaded.emit(image)
+        # 退出时系统图标读取可能晚于 Qt 对象销毁，丢弃迟到的结果。
+        try:
+            self.loaded.emit(image)
+        except RuntimeError:
+            if is_valid(self):
+                raise
 
     @Slot(QImage)
     def _finish(self, image):

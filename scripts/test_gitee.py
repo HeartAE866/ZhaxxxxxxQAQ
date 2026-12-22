@@ -64,6 +64,7 @@ class GiteeTests(BetaTest):
         a._update_result = main.App._update_result.__get__(a)
         a.quit = Mock()
 
+    @patch.object(main.core, "APP_VERSION", "1.4.1")
     def check_from_settings(self, portable, github_online):
         a = self.app
         a.settings_win = settings.SettingsWindow(a)

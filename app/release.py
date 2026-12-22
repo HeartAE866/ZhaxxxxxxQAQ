@@ -5,15 +5,27 @@ REPO = "HeartAE866/ZhaxxxxxxQAQ"
 GITEE_REPO = "HeartAE86/ZhaxxxxxxQAQ"
 NOTES_141 = {
     "zh": (
-        "统一桌面挂件、菜单、设置和弹窗的图标，随主题和屏幕缩放显示。",
-        "检查更新或下载时，若 GitHub 无法连接，自动尝试 Gitee 镜像。",
-        "自动匹配标准版和 Win7 兼容版，便携版可直接下载对应的 ZIP 压缩包。",
+        "统一界面图标，随主题和缩放调整。",
+        "检查和下载更新支持自动切换 Gitee。",
+        "自动匹配系统和安装类型，便携版可直接下载 ZIP。",
+        "程序直达支持多选添加和独立保存快捷方式，已有快捷方式可批量补存。",
+        "按文件夹规则自定义主页分栏层级，支持预览、改名和同级拖动排序。",
+        "右键普通分栏或吸顶标题，可直接创建对应事项、登记以往工作或导入项目。",
+        "批量导入可统一指定时间、沿用文件夹创建时间或逐项调整，并预览目标分栏。",
+        "数据管理支持批量重新归类，保留原目录、创建时间和提醒。",
+        "安装版新增保留数据和完全卸载两种模式，默认保护工作项目与导出文件。",
         "修复了一些bug和兼容性问题。",
     ),
     "en": (
         "The widget, menus, settings and dialogs share a new set of icons that adapt to your theme and display scale.",
         "Update checks and downloads automatically try Gitee if GitHub is unavailable.",
         "Updates match your Windows edition. Portable users can download the matching ZIP directly.",
+        "Add multiple apps at once and save independent copies of new or existing shortcuts.",
+        "Preview groups based on folder rules, choose their depth, rename them and drag siblings to reorder.",
+        "Right-click a group or sticky heading to create an item, log past work or import projects.",
+        "Preview imports and choose a shared filing time, folder creation times or individual times.",
+        "Regroup projects in Data Management while keeping folders, creation times and reminders intact.",
+        "Choose whether to keep app data during uninstall. Work and exports are protected by default.",
         "Fixed several bugs and compatibility issues.",
     ),
 }

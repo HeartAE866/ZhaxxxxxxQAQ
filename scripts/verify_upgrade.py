@@ -1,10 +1,13 @@
 """用本地便携包和同源的隔离安装器验证覆盖升级。所有操作仅在临时目录内执行。"""
 import argparse
+import hashlib
+import json
 import os
 import subprocess
 import tempfile
 import time
 from pathlib import Path
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from build_release import BUILD, ISCC, OUTPUT, VERSION, check_bundle, compile_installer, package_name
@@ -39,10 +42,24 @@ Type: files; Name: "{app}\legacy-marker.txt"
     assert (target / "unins000.dat").exists()
 
 
-def uninstall(target):
+def uninstall(target, purge=False, blocked=False):
     unins, = target.glob("unins*.exe")
-    subprocess.run([unins, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
-                   check=True, timeout=90)
+    log = target.parent / "uninstall.log"
+    result = subprocess.run([unins, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
+                             f"/LOG={log}", f"/TESTPURGE={int(purge)}"], timeout=90)
+    # 入口进程可能早于 usPostUninstall 返回。等实际卸载进程关闭日志后再断言。
+    for _ in range(150):
+        if log.exists() and "Log closed." in log.read_text("utf-8-sig", errors="replace")[-150:]:
+            break
+        time.sleep(.1)
+    else:
+        raise TimeoutError("Uninstaller did not close its log")
+    if blocked:
+        assert unins.exists() and (target / "ZhaxxxxxxQAQ.exe").exists()
+        return
+    if result.returncode or (target / "ZhaxxxxxxQAQ.exe").exists():
+        print(log.read_text("utf-8-sig", errors="replace")[-1600:], flush=True)
+        raise RuntimeError(f"Uninstall failed: {result.returncode}")
     for _ in range(50):
         if not unins.exists():
             break
@@ -50,6 +67,54 @@ def uninstall(target):
     assert not (target / "ZhaxxxxxxQAQ.exe").exists()
     assert not list(target.glob("unins*"))
     assert not list(target.glob("TestLinks/*.lnk"))
+    assert not (target / "_internal").exists(), list((target / "_internal").rglob("*"))[:8]
+    assert not (target / "logs").exists()
+
+
+def live_uninstall(base, target, edition):
+    local = Path(os.environ["LOCALAPPDATA"]) / "ZhaxxxxxxQAQ"
+    lock = local / "app.lock"
+    config = target / "config.json"
+    config.write_text(json.dumps(dict(language="en", window=dict(desktop_resident=False),
+                                      update=dict(check=False), hotkeys={})), "utf8")
+    data = target / "data/data.json"
+    data.parent.mkdir(exist_ok=True)
+    items = [{"type": "record", "title": "卸载后保留", "id": "a", "created": "2026-12-01 10:00"}]
+    data.write_text(json.dumps(dict(items=items)), "utf8")
+    exe = target / "ZhaxxxxxxQAQ.exe"
+    process = subprocess.Popen([exe], cwd=target)
+    try:
+        for _ in range(160):
+            log = target / "logs/app.log"
+            if log.exists() and f"v{VERSION} 启动" in log.read_text("utf8"):
+                break
+            assert process.poll() is None
+            time.sleep(.1)
+        assert lock.read_text("utf8").splitlines()[0] == str(process.pid)
+        uninstall(target)
+        assert process.wait(timeout=10) == 0
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=10)
+    assert not local.exists(), list(local.rglob("*"))[:8]
+    assert json.loads(data.read_text("utf8"))["items"][0]["title"] == items[0]["title"]
+    assert json.loads(config.read_text("utf8"))["language"] == "en"
+    print("PASS", edition, "running instance saved, exited and kept data", flush=True)
+
+    before = data.read_bytes()
+    install(base / "test.exe", target)
+    assert before == data.read_bytes()
+    local.mkdir()
+    lock.write_text("4294967294\nZhaxxxxxxQAQ.exe\n\n", "utf8")
+    key = hashlib.sha256(str(target).lower().encode("utf-16-le")).hexdigest()[:16]
+    cache = Path(os.environ["TEMP"]) / f"ZhaxxxxxxQAQ-{key}-ab34cd78"
+    cache.mkdir()
+    (cache / "ZhaxxxxxxQAQ_Setup_v1.4.2.exe").write_bytes(b"fixture")
+    uninstall(target, purge=True)
+    assert not cache.exists() and not lock.exists()
+    assert not target.exists(), list(target.rglob("*"))[:10]
+    print("PASS", edition, "reinstall, crash lock, temporary update, full removal", flush=True)
 
 
 def verify_restart(base, target, edition, legacy):
@@ -73,7 +138,8 @@ def verify(edition, previous):
     win7 = edition == "win7"
     old = OUTPUT.parent / ("v" + previous) / package_name(previous, win7, True)
     current = OUTPUT / package_name(VERSION, win7, True)
-    with tempfile.TemporaryDirectory(prefix="升级测试 ", dir=BUILD) as tmp:
+    with tempfile.TemporaryDirectory(prefix="升级测试 ", dir=BUILD) as tmp, patch.dict(
+            os.environ, LOCALAPPDATA=tmp, TEMP=tmp, TMP=tmp, QT_QPA_PLATFORM="offscreen"):
         base = Path(tmp)
         source = base / "payload"
         with ZipFile(current) as package:
@@ -89,6 +155,8 @@ def verify(edition, previous):
         uninstall(fresh)
         assert (fresh / "config.json").exists()
         print("PASS", edition, "clean install, shortcut, uninstall", flush=True)
+        install(base / "test.exe", fresh)
+        live_uninstall(base, fresh, edition)
         for mode in ("便携", "安装"):
             target = base / ("legacy-app" if mode == "安装" else mode)
             with ZipFile(old) as package:
@@ -98,7 +166,9 @@ def verify(edition, previous):
                 (target / "installed.txt").write_text("installed", encoding="ascii")
             fixtures = {"config.json": '{"language":"zh","window":{"w":376}}',
                         "data/data.json": '{"items":[{"id":"old","type":"record","title":"旧事项"}]}',
-                        "data/theme_assets/old.txt": "旧主题文件", "工作文件夹/项目甲/记录.txt": "保留",
+                        "data/theme_assets/old.txt": "旧主题文件",
+                        "data/program_shortcuts/00000000000000000000000000000000.lnk": "快捷方式占位文件",
+                        "工作文件夹/项目甲/记录.txt": "保留",
                         "导出/历史.csv": "type,title\nrecord,项目", "legacy-marker.txt": "保留"}
             for rel, data in fixtures.items():
                 p = target / rel
@@ -121,6 +191,25 @@ def verify(edition, previous):
             for rel, data in fixtures.items():
                 assert (target / rel).read_bytes() == data.encode("utf8"), rel
             print("PASS", edition, mode, previous, "->", VERSION, flush=True)
+            if mode == "安装":
+                install(base / "test.exe", target)
+                data = target / "data/data.json"
+                data.write_bytes(b"broken")
+                uninstall(target, purge=True, blocked=True)
+                assert data.read_bytes() == b"broken"
+                data.write_text(fixtures["data/data.json"], "utf8")
+                uninstall(target, purge=True)
+                for rel, content in fixtures.items():
+                    if rel in ("config.json", "data/data.json") or "program_shortcuts" in rel:
+                        assert not (target / rel).exists()
+                    else:
+                        assert (target / rel).read_bytes() == content.encode("utf8")
+                print("PASS", edition, "damaged data blocked, projects, exports and unknown files protected", flush=True)
+        # Inno 的临时卸载进程晚于入口进程退出，不能抢先删掉它还在用的完成标记。
+        for _ in range(100):
+            if not list(base.glob("is-*-uninstall.tmp/_unins-done.tmp")):
+                break
+            time.sleep(.1)
 
 
 if __name__ == "__main__":

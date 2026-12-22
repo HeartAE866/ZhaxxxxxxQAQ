@@ -79,6 +79,7 @@ class SettingsTests(BetaTest):
         a.config.set("update", "check", False)
         a.settings_win = settings.SettingsWindow(a)
 
+    @patch.object(core, "APP_VERSION", "1.4.1")
     def test_click_check_then_update_in_existing_directory(self):
         a = self.app
         a.config.set("update", "ignored_version", "v1.4.2")

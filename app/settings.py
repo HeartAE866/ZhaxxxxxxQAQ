@@ -896,10 +896,18 @@ class SettingsWindow(FramelessDialog):
             b.clicked.connect(fn)
             rrow.addWidget(b)
         lay.addLayout(rrow)
-        rtips = QLabel(tr("每条规则对应一种目录结构。添加工作时，可在「文件夹」中选择要用的规则。"))
-        rtips.setWordWrap(True)
-        rtips.setObjectName("FolderHint")
-        lay.addWidget(rtips)
+        depth = QHBoxLayout()
+        depth.addWidget(QLabel(tr("主页分栏")))
+        self.group_depth = ComboBox()
+        self.group_depth.currentIndexChanged.connect(self._depth_changed)
+        depth.addWidget(self.group_depth)
+        hint = QLabel(tr("仅影响新项目，已有分栏和磁盘目录保持不变。"), wordWrap=True)
+        hint.setObjectName("FolderHint")
+        depth.addWidget(hint, 1)
+        lay.addLayout(depth)
+        self.group_preview = QLabel(wordWrap=True)
+        self.group_preview.setTextFormat(Qt.PlainText)
+        lay.addWidget(self.group_preview)
 
         # ---- 文件夹生成规则树
         tree_header = QHBoxLayout()
@@ -1052,6 +1060,37 @@ class SettingsWindow(FramelessDialog):
             self.rule_tree.setItemWidget(it, 1, edit)
             self._rule_items.append(it)
         self.rule_tree.expandAll()
+        self._reload_depth(rl[idx])
+
+    def _reload_depth(self, rule):
+        depth, auto, limit = core.rule_depths(rule)
+        box = self.group_depth
+        box.blockSignals(True)
+        box.clear()
+        box.addItem(tr("自动（前 {n} 层）").format(n=auto) if auto else tr("自动（直接显示项目）"), -1)
+        box.addItem(tr("直接显示项目"), 0)
+        for n in range(1, limit + 1):
+            box.addItem(tr("到第 {n} 层").format(n=n), n)
+        box.setCurrentIndex(depth + 1 if "group_depth" in rule else 0)
+        box.blockSignals(False)
+        self._show_group_preview(rule)
+
+    def _show_group_preview(self, rule):
+        title = tr("春季海报")
+        groups = core.make_filing(rule, core.now().date(), title)["groups"]
+        names = core.group_display_path(self.app.config, groups)
+        self.group_preview.setText(tr("主页预览  {path}").format(path="  ›  ".join(names + [title])))
+
+    def _depth_changed(self):
+        rules = core.folder_rules_list(self.app.config.get("folder_rules", default={}))
+        rule = rules[self._rule_idx]
+        depth = self.group_depth.currentData()
+        if depth == -1:
+            rule.pop("group_depth", None)
+        else:
+            rule["group_depth"] = depth
+        self._save_folder_rules()
+        self._show_group_preview(rule)
 
     def _save_folder_rules(self):
         if not getattr(self, "_rule_levels", None):
@@ -1059,6 +1098,8 @@ class SettingsWindow(FramelessDialog):
         rl = core.folder_rules_list(self.app.config.get("folder_rules", default={}))
         idx = min(getattr(self, "_rule_idx", 0), len(rl) - 1)
         rl[idx]["levels"] = self._rule_levels
+        if "group_depth" in rl[idx]:
+            rl[idx]["group_depth"] = core.rule_depths(rl[idx])[0]
         self.app.config.set("folder_rules", {"rules": rl})
         core.log.info("文件夹生成规则已更新")
 
@@ -1067,6 +1108,7 @@ class SettingsWindow(FramelessDialog):
             return
         self._rule_levels[idx]["template"] = text
         self._save_folder_rules()
+        self._reload_depth(core.folder_rules_list(self.app.config.get("folder_rules"))[self._rule_idx])
         today = core.now().date()
         ex = core.render_folder_template(text, today, tr("春季海报"))
         if idx + 1 < len(self._rule_items):
@@ -1233,7 +1275,8 @@ class SettingsWindow(FramelessDialog):
         source = QFileDialog.getExistingDirectory(
             self, tr("选择项目所在的父目录"), self.base_edit.text())
         if source:
-            dialog = ProjectImportDialog(self, self.t, self.app.store, source)
+            dialog = ProjectImportDialog(self, self.t, self.app.store, source,
+                                         rule_index=self.rule_combo.currentIndex())
             dialog.imported.connect(self._reload_data_list)
             dialog.imported.connect(self.app.items_changed)
             run_qt(dialog)
@@ -1419,6 +1462,14 @@ class SettingsWindow(FramelessDialog):
         self.data_list.setSelectionMode(QListWidget.ExtendedSelection)
         lay.addWidget(self.data_list, 1)
 
+        group_row = QHBoxLayout()
+        self.regroup_btn = IconButton("folder", tr("批量重新归类"), objectName="AccentButton")
+        self.regroup_btn.clicked.connect(self._regroup_selected)
+        group_row.addWidget(self.regroup_btn)
+        group_row.addWidget(QLabel(tr("按住 Ctrl 或 Shift 多选待办和工作记录，确认前可预览分栏。"),
+                                  wordWrap=True, objectName="FolderHint"), 1)
+        lay.addLayout(group_row)
+
         brow = QHBoxLayout()
         for name, text, fn in [("up", "导出选中", lambda: self._export(False)),
                          ("up", "导出全部", lambda: self._export(True)),
@@ -1502,8 +1553,11 @@ class SettingsWindow(FramelessDialog):
         for it in self.app.store.items:
             if tp and it["type"] != tp:
                 continue
+            group = ""
+            if it["type"] in ("record", "todo"):
+                group = "  ›  ".join(core.group_display_path(self.app.config, core.group_path(it)))
             if kw and kw not in it["title"].lower() and \
-                    not any(kw in t.lower() for t in it.get("tags", [])):
+                    kw not in group.lower() and not any(kw in t.lower() for t in it.get("tags", [])):
                 continue
             state = ""
             if it["type"] == "recur":
@@ -1514,7 +1568,8 @@ class SettingsWindow(FramelessDialog):
                 state = tr("（已完成）")
             text = f"[{core.type_name(it['type'])}] {it['title']} {state} " \
                    f"· {it.get('created', '')}"
-            lw = QListWidgetItem(text)
+            lw = QListWidgetItem(text + ("  ·  " + group if group else ""))
+            lw.setToolTip(lw.text())
             lw.setData(Qt.UserRole, it["id"])
             self.data_list.addItem(lw)
         # 循环任务下拉
@@ -1544,6 +1599,19 @@ class SettingsWindow(FramelessDialog):
         indexed = {item["id"]: item for item in self.app.store.items}
         ids = (i.data(Qt.UserRole) for i in self.data_list.selectedItems())
         return [indexed[i] for i in ids if i in indexed]
+
+    def _regroup_selected(self):
+        from projects import ProjectImportDialog
+        items = self._selected_items()
+        if not any(i["type"] in ("todo", "record") for i in items):
+            Toast.show_text(tr("请先选择待办事项或工作记录。"))
+            return
+        dialog = ProjectImportDialog(self, self.t, self.app.store, items=items)
+        if run_qt(dialog) == QDialog.Accepted:
+            self._reload_data_list()
+            self.app.items_changed()
+            Toast.show_text(tr("已重新归类 {n} 个项目").format(n=dialog.changed_count))
+        dialog.deleteLater()
 
     def _export(self, all_items):
         items = self.app.store.items if all_items else self._selected_items()
@@ -1599,6 +1667,9 @@ class SettingsWindow(FramelessDialog):
             if key in existing:
                 if overwrite:
                     previous = existing[key]
+                    # 外部导入不能指定本机副本，但覆盖相同程序时应保留本机原有副本。
+                    if self.app.store.shortcut_copy(previous):
+                        it = dict(it, program_copy=previous["program_copy"])
                     items.remove(previous)
                     used.discard(previous["id"])
                 else:
@@ -1788,7 +1859,7 @@ class SettingsWindow(FramelessDialog):
         bottom.addStretch(1)
         btxt = QVBoxLayout()
         btxt.setSpacing(2)
-        tip = QLabel(tr("所有数据保存在程序目录内，卸载只需删除本地文件夹。"),
+        tip = QLabel(tr("卸载前请备份 data、config.json 和工作项目。"),
                      alignment=Qt.AlignHCenter)
         tip.setWordWrap(False)
         tip.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)

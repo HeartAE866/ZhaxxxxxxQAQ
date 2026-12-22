@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from copy import deepcopy
 from datetime import datetime, timedelta
 
 from qt_compat import run_qt
@@ -62,7 +63,8 @@ def _find_config(widget):
 
 
 def launch_program(parent, t, item, edit):
-    if core.open_program(item.get("program_path")):
+    store = parent.store if isinstance(parent, DetailDialog) else parent.app.store
+    if core.open_program(store.program_target(item)):
         return
     path = item.get("program_path") or "—"
     ok, _ = ConfirmDialog.ask(
@@ -84,9 +86,10 @@ def choose_folder(parent, item):
 class ItemEditDialog(FramelessDialog):
     """添加 / 编辑 工作记录、待办事项、循环任务。非模态，不阻塞其他窗口。"""
     saved = Signal(object)          # 保存成功时发出 result_item
+    programs_saved = Signal()      # 程序直达已连同副本一次写入
 
     def __init__(self, parent, t: dict, item_type: str, item: dict | None = None,
-                 record_now: bool = True, config=None):
+                 record_now: bool = True, config=None, target=None):
         if item_type == "todo":
             title = tr("开始新工作") if item is None else tr("编辑待办事项")
         else:
@@ -98,6 +101,12 @@ class ItemEditDialog(FramelessDialog):
         self.item_type = item_type
         self.item = item
         self.config = config or _find_config(parent)
+        self.target = target
+        if target:
+            selected = QLabel(tr("所选分栏  {path}").format(path=target.display(target.parts)),
+                              wordWrap=True, objectName="FolderHint")
+            selected.setTextFormat(Qt.PlainText)
+            self.body.addWidget(selected)
 
         self.title_edit = QLineEdit(item["title"] if item else "")
         self.title_edit.setPlaceholderText(tr("请输入事项名称…"))
@@ -106,16 +115,21 @@ class ItemEditDialog(FramelessDialog):
         # ---- 工作记录：时间（支持登记以往工作）
         if item_type == "record":
             self.time_custom = QCheckBox(tr("自定义时间（登记以往工作）"))
-            created_dt = core.parse_dt(item["created"]) if item else core.now()
+            created_dt = target.when if target else core.parse_dt(item["created"]) if item else core.now()
             self.record_time = CalendarEdit(QDateTime(created_dt))
             self.record_time.setDisplayFormat("yyyy-MM-dd HH:mm")
             self.record_time.setCalendarPopup(True)
             self.record_time.setEnabled(False)
             self.time_custom.toggled.connect(self.record_time.setEnabled)
-            if not record_now and item is None:
+            if (target or not record_now) and item is None:
                 self.time_custom.setChecked(True)
             self.body.addWidget(self.time_custom)
             self.body.addLayout(_form_row("时间", self.record_time))
+        elif target and item_type == "todo":
+            self.archive_date = CalendarEdit(QDateTime(target.when))
+            self.archive_date.setDisplayFormat("yyyy-MM-dd")
+            self.archive_date.setCalendarPopup(True)
+            self.body.addLayout(_form_row("归档日期", self.archive_date))
 
         # ---- 直达项目
         if item_type == "link":
@@ -123,12 +137,14 @@ class ItemEditDialog(FramelessDialog):
             self.url_edit.setPlaceholderText("https://…")
             self.body.addLayout(_form_row("网址", self.url_edit))
         elif item_type == "program":
+            self.store = parent.store if isinstance(parent, DetailDialog) else parent.app.store
+            self.refresh_copy = False
             self.title_edit.setPlaceholderText(tr("选择文件后自动填入名称，可修改"))
             self.program_edit = QLineEdit((item or {}).get("program_path") or "")
             self.program_edit.setPlaceholderText(tr("选择或粘贴 .exe / .lnk 文件路径"))
             self.program_edit.setClearButtonEnabled(True)
             path_row = _form_row("程序", self.program_edit)
-            browse = QPushButton(tr("浏览…"))
+            browse = QPushButton(tr("浏览…") if item else tr("浏览（可多选）…"))
             browse.clicked.connect(self._browse_program)
             path_row.addWidget(browse)
             self.body.addLayout(path_row)
@@ -137,6 +153,19 @@ class ItemEditDialog(FramelessDialog):
             self.program_error.hide()
             self.program_edit.textChanged.connect(self.program_error.hide)
             self.body.addWidget(self.program_error)
+            note = QHBoxLayout()
+            note.addWidget(QLabel(tr("快捷方式将独立保存，移动或删除原文件后仍可使用。"),
+                                  wordWrap=True), 1)
+            if item:
+                if os.path.isfile(self.store.shortcut_copy(item)):
+                    self.refresh_btn = QCheckBox(tr("从原文件更新副本"))
+                    self.refresh_btn.toggled.connect(self._refresh_source)
+                    note.addWidget(self.refresh_btn)
+            elif self._uncopied():
+                backup = QPushButton(tr("补存旧快捷方式"))
+                backup.clicked.connect(lambda: self._batch_programs([], self._uncopied()))
+                note.addWidget(backup)
+            self.body.addLayout(note)
             self.program_icon = (item or {}).get("program_icon")
             self.icon_preview = ProgramIcon(32, t["text"])
             icon_row = QHBoxLayout()
@@ -297,8 +326,9 @@ class ItemEditDialog(FramelessDialog):
             base = (self.config.get("base_folder") if self.config else None) \
                 or core.DEFAULT_BASE_FOLDER
             rules = self.config.get("folder_rules", default={}) if self.config else {}
-            rules_list = core.folder_rules_list(rules)
-            for i, rule in enumerate(rules_list):
+            # 非模态编辑期间，设置页可能删除或重排行，保存始终与当前预览一致。
+            self.folder_rules = target.rules if target else deepcopy(core.folder_rules_list(rules))
+            for i, rule in enumerate(self.folder_rules):
                 name = tr(rule.get("name") or f"规则{i + 1}")
                 self.folder_mode.addItem(
                     tr("按规则「{name}」创建").replace("{name}", name), f"rule:{i}")
@@ -311,8 +341,11 @@ class ItemEditDialog(FramelessDialog):
             elif (item or {}).get("folder_source") in ("imported", "manual"):
                 self.folder_mode.insertItem(0, tr("未绑定文件夹"), "keep")
                 self.folder_mode.setCurrentIndex(0)
+            elif item and item_type in ("record", "todo"):
+                self.folder_mode.insertItem(0, tr("保留原分栏和目录规则"), "keep")
+                self.folder_mode.setCurrentIndex(0)
             else:
-                idx = core.folder_rule_index(rules, (item or {}).get("folder_rule"))
+                idx = target.index if target else core.folder_rule_index(rules, (item or {}).get("folder_rule"))
                 self.folder_mode.setCurrentIndex(self.folder_mode.findData(f"rule:{idx}"))
             self.body.addLayout(_form_row("文件夹", self.folder_mode))
 
@@ -333,6 +366,29 @@ class ItemEditDialog(FramelessDialog):
             self.folder_mode.currentIndexChanged.connect(
                 lambda _: self._folder_mode_changed())
             self.body.addWidget(self.folder_row)
+            if item_type in ("todo", "record"):
+                self.manual_rule = ComboBox()
+                for i, rule in enumerate(self.folder_rules):
+                    self.manual_rule.addItem(tr(rule.get("name") or f"规则{i + 1}"), i)
+                if target:
+                    self.manual_rule.setCurrentIndex(target.index)
+                self.manual_rule_row = QWidget()
+                line = _form_row("分栏规则", self.manual_rule)
+                line.setContentsMargins(0, 0, 0, 0)
+                self.manual_rule_row.setLayout(line)
+                self.body.addWidget(self.manual_rule_row)
+                self.group_preview = QLabel(wordWrap=True, objectName="FolderHint")
+                self.group_preview.setTextFormat(Qt.PlainText)
+                self.body.addWidget(self.group_preview)
+                self.title_edit.textChanged.connect(self._preview_filing)
+                self.folder_edit.textChanged.connect(self._preview_filing)
+                self.manual_rule.currentIndexChanged.connect(self._preview_filing)
+                if item_type == "record":
+                    self.time_custom.toggled.connect(self._preview_filing)
+                    self.record_time.dateTimeChanged.connect(self._preview_filing)
+                elif target:
+                    self.archive_date.dateTimeChanged.connect(self._preview_filing)
+                self._preview_filing()
 
         # ---- 按钮
         row = QHBoxLayout()
@@ -348,18 +404,48 @@ class ItemEditDialog(FramelessDialog):
         self.title_edit.setFocus()
 
     def _browse_program(self):
-        path, _ = QFileDialog.getOpenFileName(
+        choose = QFileDialog.getOpenFileName if self.item else QFileDialog.getOpenFileNames
+        result, _ = choose(
             self, tr("选择程序或快捷方式"), "",
             tr("程序与快捷方式 (*.exe *.lnk)"), options=QFileDialog.DontResolveSymlinks)
-        if path:
+        if result:
+            if not self.item and len(result) > 1:
+                self._batch_programs(result)
+                return
+            path = result if self.item else result[0]
             previous = os.path.splitext(os.path.basename(self.program_edit.text()))[0]
             self.program_edit.setText(os.path.normpath(path))
+            if hasattr(self, "refresh_btn"):
+                self.refresh_btn.setChecked(True)
             if not self.title_edit.text().strip() or self.title_edit.text() == previous:
                 self.title_edit.setText(os.path.splitext(os.path.basename(path))[0])
 
+    def _uncopied(self):
+        return [it for it in self.store.items if it.get("type") == "program"
+                and (it.get("program_path") or "").lower().endswith(".lnk")
+                and not os.path.isfile(self.store.shortcut_copy(it))]
+
+    def _batch_programs(self, paths, existing=None):
+        from programs import ProgramBatchDialog
+        dialog = ProgramBatchDialog(self, self.t, self.store, paths, existing)
+        if run_qt(dialog) == QDialog.Accepted:
+            self.programs_saved.emit()
+            self.accept()
+        dialog.deleteLater()
+
+    def _refresh_source(self, checked):
+        self.refresh_copy = checked
+        self._preview_icon()
+
+    def _program_source(self):
+        path = self.program_edit.text().strip().strip('"')
+        if self.item and not self.refresh_copy and path == self.item.get("program_path"):
+            return self.store.program_target(self.item)
+        return path
+
     def _preview_icon(self):
         self._preview_timer.stop()
-        self.icon_preview.set_source(self.program_edit.text(), self.program_icon)
+        self.icon_preview.set_source(self._program_source(), self.program_icon)
         self.reset_icon.setEnabled(bool(self.program_icon))
 
     def _choose_icon(self):
@@ -380,7 +466,59 @@ class ItemEditDialog(FramelessDialog):
 
     def _folder_mode_changed(self):
         self.folder_row.setVisible(self.folder_mode.currentData() == "manual")
+        if hasattr(self, "group_preview"):
+            self._preview_filing()
         self.adjustSize()
+
+    def _filing(self, title):
+        mode = self.folder_mode.currentData()
+        day = core.item_date(self.item) if self.item else core.now().date()
+        if self.item_type == "record" and self.time_custom.isChecked():
+            day = self.record_time.dateTime().toPython().date()
+        elif self.target and self.item_type == "todo":
+            day = self.archive_date.dateTime().toPython().date()
+        if mode.startswith("rule:"):
+            rule = self.folder_rules[int(mode.split(":")[1])]
+        elif not self.item:
+            rule = self.folder_rules[self.manual_rule.currentData()]
+        else:
+            old = self.item.get("filing")
+            if old and self.item_type == "record" and self.time_custom.isChecked():
+                depth = len(old["groups"])
+                return dict(old, date=day.isoformat(), time=self.record_time.dateTime().toString("HH:mm"),
+                            groups=core.folder_segments(old["templates"][:depth], day, title))
+            return old
+        return core.make_filing(rule, day, title)
+
+    def _preview_filing(self):
+        mode = self.folder_mode.currentData()
+        by_rule = mode.startswith("rule:")
+        self.manual_rule_row.setVisible(not self.item and not by_rule)
+        title = self.title_edit.text().strip() or tr("项目名称")
+        filing = self._filing(title)
+        if filing:
+            groups = filing["groups"]
+        else:
+            source = self.item
+            if self.item_type == "record" and self.time_custom.isChecked():
+                source = dict(source, created=core.dt_str(self.record_time.dateTime().toPython()))
+            groups = core.group_path(source)
+        path = "  ›  ".join(core.group_display_path(self.config, groups) + [title])
+        text = tr("主页  {path}").format(path=path)
+        if self.target and not self.target.contains(groups):
+            text = tr("当前选择将归入其他分栏。") + "\n" + text
+        folder = (self.item or {}).get("folder") if mode == "keep" else mode
+        if mode == "manual":
+            folder = self.folder_edit.text().strip()
+        elif by_rule or (mode == "keep" and not folder and filing
+                         and self.item.get("folder_source") not in ("manual", "imported")):
+            plan = filing.get("directory") or filing
+            parts = core.folder_segments(plan["templates"], core.item_date({"filing": plan}), title)
+            folder = os.path.join(*parts)
+        if folder:
+            text += "\n" + tr("目录  {path}").format(path=folder)
+        self.group_preview.setText(text)
+        self.group_preview.setToolTip(text)
 
     def _update_color_btn(self):
         self.color_btn.setStyleSheet(
@@ -402,16 +540,41 @@ class ItemEditDialog(FramelessDialog):
         self.ym_row.setVisible(p == "year")
         self.adjustSize()
 
+    def _tags(self):
+        return [s.strip() for s in self.tags_edit.text().replace("，", ",").split(",") if s.strip()]
+
+    def program_fields(self):
+        return dict(tags=self._tags(), bar_color=self.bar_color, priority="mid")
+
     def _save(self):
         title = self.title_edit.text().strip()
         if self.item_type == "program":
-            path = core.program_path(self.program_edit.text())
-            if not path:
+            path = os.path.normpath(self.program_edit.text().strip().strip('"'))
+            if not core.program_path(self._program_source()):
+                self.program_error.setText(tr("请选择有效的 .exe 程序或 .lnk 快捷方式。"))
                 self.program_error.show()
                 self.program_edit.setFocus()
                 self.adjustSize()
                 return
+            if not self.item and any(i.get("type") == "program" and i.get("program_path")
+                                     and core.path_key(i["program_path"]) == core.path_key(path)
+                                     for i in self.store.items):
+                self.program_error.setText(tr("这个程序或快捷方式已添加。"))
+                self.program_error.show()
+                return
             title = title or os.path.splitext(os.path.basename(path))[0]
+            fields = {} if self.item else core.new_item("program", title)
+            fields.update(self.program_fields(), title=title, program_path=path,
+                          program_icon=self.program_icon)
+            if not self.store.save_programs([(self.item, fields)], self.refresh_copy):
+                self.program_error.setText(tr("保存失败，请检查文件和写入权限后重试。"))
+                self.program_error.show()
+                return
+            self.programs_saved.emit()
+            if not self.item:
+                Toast.show_text(tr("已添加：{title}").replace("{title}", title))
+            self.accept()
+            return
         elif self.item_type not in core.SHORTCUT_TYPES and self.folder_mode.currentData() == "manual":
             folder = self.folder_edit.text().strip().strip('"')
             if not os.path.isabs(folder) or not os.path.isdir(folder):
@@ -422,26 +585,24 @@ class ItemEditDialog(FramelessDialog):
             self.title_edit.setFocus()
             self.title_edit.setPlaceholderText(tr("名称不能为空"))
             return
-        tags = [s.strip() for s in self.tags_edit.text().replace("，", ",").split(",")
-                if s.strip()]
+        tags = self._tags()
+        filing = self._filing(title) if self.item_type in ("todo", "record") else None
         if self.item:
             it = self.item
         else:
             it = core.new_item(self.item_type, title)
         it["title"] = title
         it["tags"] = tags
+        if filing:
+            it["filing"] = filing
         if self.item_type == "record":
             if self.time_custom.isChecked():
                 qdt = self.record_time.dateTime().toPython()
                 it["created"] = core.dt_str(qdt.replace(second=0, microsecond=0))
             elif self.item is None:
                 it["created"] = core.dt_str(core.now())
-        if self.item_type in core.SHORTCUT_TYPES:
-            if self.item_type == "program":
-                it["program_path"] = path
-                it["program_icon"] = self.program_icon
-            else:
-                it["url"] = self.url_edit.text().strip()
+        if self.item_type == "link":
+            it["url"] = self.url_edit.text().strip()
             it["bar_color"] = self.bar_color
             it["priority"] = "mid"
         else:
@@ -450,13 +611,10 @@ class ItemEditDialog(FramelessDialog):
             if fmode == "manual":
                 it.update(folder=os.path.normpath(folder), folder_source="manual", folder_rule=None)
             elif isinstance(fmode, str) and fmode.startswith("rule:"):
-                rules_list = core.folder_rules_list(
-                    self.config.get("folder_rules", default={}) if self.config else {})
                 idx = int(fmode.split(":", 1)[1])
-                idx = idx if idx < len(rules_list) else 0
                 it["folder"] = None
                 it["folder_source"] = None
-                it["folder_rule"] = rules_list[idx].get("name") or None
+                it["folder_rule"] = self.folder_rules[idx].get("name") or None
             elif fmode != "keep":
                 it.update(folder=fmode, folder_source="manual", folder_rule=None)
         if self.item_type == "todo":
@@ -577,6 +735,13 @@ class DetailDialog(FramelessDialog):
                       .replace("{t}", type_name).replace("{p}", prio_name)
                       .replace("{c}", it.get("created", "-")))
         self.body.addWidget(info)
+        if it.get("filing") and it["type"] in ("record", "todo"):
+            groups = core.group_display_path(self.config, core.group_path(it))
+            path = "  ›  ".join(groups) or tr("直接显示项目")
+            archive = QLabel(tr("归档时间") + "  " + core.archive_time(it) + "\n" +
+                             tr("主页  {path}").format(path=path), wordWrap=True)
+            archive.setTextFormat(Qt.PlainText)
+            self.body.addWidget(archive)
 
         title = QLabel(it["title"], wordWrap=True)
         title.setStyleSheet("font-size:13pt;font-weight:bold;")
@@ -586,7 +751,7 @@ class DetailDialog(FramelessDialog):
             heading.addWidget(icon)
             heading.addWidget(title, 1)
             self.body.addLayout(heading)
-            icon.set_source(it.get("program_path"), it.get("program_icon"))
+            icon.set_source(self.store.program_target(it), it.get("program_icon"))
         else:
             self.body.addWidget(title)
 
@@ -610,9 +775,10 @@ class DetailDialog(FramelessDialog):
                 btn.clicked.connect(self._complete_instance)
                 self.body.addWidget(btn)
             else:
-                self.body.addWidget(QLabel(
-                    tr("下一次提醒：{n}").replace(
-                        "{n}", core.dt_str(core.next_occur(it, core.now())))))
+                upcoming = core.next_occur(it, core.now())
+                # 长期任务没有下次触发时间，仍可查看历史、编辑和绑定文件夹。
+                value = core.dt_str(upcoming) if upcoming is not None else tr("不提醒")
+                self.body.addWidget(QLabel(tr("下一次提醒：{n}").format(n=value)))
             hist = it.get("completed_instances", [])
             self.body.addWidget(QLabel(
                 tr("历史完成次数：{n}").replace("{n}", str(len(hist)))))
@@ -634,6 +800,8 @@ class DetailDialog(FramelessDialog):
             path.setReadOnly(True)
             path.setToolTip(path.text())
             self.body.addLayout(_form_row("程序", path))
+            if os.path.isfile(self.store.shortcut_copy(it)):
+                self.body.addWidget(QLabel(tr("已保存独立副本，启动时使用副本。"), wordWrap=True))
             btn_open = IconButton("play", tr("打开程序"), objectName="AccentButton")
             btn_open.setAutoDefault(False)
             btn_open.clicked.connect(lambda: launch_program(self, self.t, it, self._edit))
@@ -678,6 +846,9 @@ class DetailDialog(FramelessDialog):
     # ---------------- 操作
     def _refresh(self):
         self.store.save()
+        self._redisplay()
+
+    def _redisplay(self):
         self.changed.emit()
         self._build()
         self.adjustSize()
@@ -721,6 +892,7 @@ class DetailDialog(FramelessDialog):
     def _edit(self):
         d = ItemEditDialog(self, self.t, self.item["type"], self.item)
         d.saved.connect(lambda it: self._refresh())
+        d.programs_saved.connect(self._redisplay)
         d.show()
 
 

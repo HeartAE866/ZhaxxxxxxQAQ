@@ -7,6 +7,19 @@ import subprocess
 import sys
 import traceback
 
+import install_session
+
+# 必须早于 core 的日志初始化。卸载助手不创建应用数据、不参与单实例竞争。
+if __name__ == "__main__" and install_session.INSTALLED:
+    if sys.argv[1:2] == ["--prepare-uninstall"]:
+        if not install_session.active("Uninstall"):
+            sys.exit(2)
+        from uninstall import prepare
+        sys.exit(prepare(sys.argv[2:]))
+    install_session.signal("Running")
+    if install_session.active("Uninstall"):
+        sys.exit(0)
+
 from qt_compat import run_qt
 from qt_compat.QtCore import QLockFile, QObject, Qt, QTimer
 from qt_compat.QtGui import QCursor, QIcon
@@ -74,6 +87,12 @@ class App(QObject):
                                    timeout=self._periodic_tick)
         self.remind_timer.start()
         self.refresh_priorities()
+        if install_session.INSTALLED:
+            self._exit_requested = False
+            self._exit_timer = QTimer(self, interval=750, timeout=self._check_uninstall)
+            self._exit_timer.start()
+            updated = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--updated-from=")), "")
+            QTimer.singleShot(3500, lambda: install_session.clean_downloads(updated_from=updated))
 
         # 开机自启：不自动写入注册表（避免未签名程序首次运行写 Run 项
         # 被 Defender 的 ML 行为检测误报为持久化威胁）。
@@ -84,7 +103,8 @@ class App(QObject):
         # 自动更新检查（启动 4 秒后静默进行）
         QTimer.singleShot(4000, self.check_updates)
         # 更新日志（本次更新内容，仅展示一次，可勾选不再显示）
-        QTimer.singleShot(5000, self._maybe_show_changelog)
+        if "-" not in core.APP_VERSION:
+            QTimer.singleShot(5000, self._maybe_show_changelog)
 
     # ---------------------------------------------------------------- 更新日志
     def _maybe_show_changelog(self):
@@ -315,16 +335,35 @@ class App(QObject):
             self.items_changed()
 
     def quick_record(self, custom_time: bool):
-        from editor import ItemEditDialog
-        d = ItemEditDialog(self.win, self.t, "record",
-                           record_now=not custom_time, config=self.config)
-        d.saved.connect(self._commit_new_item)
-        d.show()
+        self.add_item("record", record_now=not custom_time)
 
-    def add_item(self, item_type: str):
+    def create_in_group(self, parts, action):
+        try:
+            target = core.GroupTarget(self.config, self.store.items, parts)
+        except ValueError:
+            Toast.show_text(tr("分栏已变化，请重新选择。"))
+            return
+        if action != "import":
+            self.add_item(action, target)
+            return
+        from projects import ProjectImportDialog
+        from qt_compat.QtWidgets import QFileDialog
+        source = QFileDialog.getExistingDirectory(
+            self.win, tr("选择项目所在的父目录"), self.config.get("base_folder"))
+        if source:
+            dialog = ProjectImportDialog(self.win, self.t, self.store, source, target=target)
+            dialog.imported.connect(self.items_changed)
+            if self.settings_win:
+                dialog.imported.connect(self.settings_win._reload_data_list)
+            run_qt(dialog)
+            dialog.deleteLater()
+
+    def add_item(self, item_type: str, target=None, *, record_now=True):
         from editor import ItemEditDialog
-        d = ItemEditDialog(self.win, self.t, item_type, config=self.config)
+        d = ItemEditDialog(self.win, self.t, item_type, config=self.config,
+                           record_now=record_now, target=target)
         d.saved.connect(self._commit_new_item)
+        d.programs_saved.connect(self.win.refresh)
         d.show()
 
     def _commit_new_item(self, it):
@@ -340,6 +379,7 @@ class App(QObject):
         from editor import ItemEditDialog
         d = ItemEditDialog(self.win, self.t, item["type"], item, config=self.config)
         d.saved.connect(self._commit_edit_item)
+        d.programs_saved.connect(self.win.refresh)
         d.show()
 
     def _commit_edit_item(self, it):
@@ -579,27 +619,41 @@ class App(QObject):
             self.win.refresh()
 
     # ---------------------------------------------------------------- 退出 / 重启
-    def quit(self):
+    def _check_uninstall(self):
+        if not install_session.active("Stop"):
+            self._exit_requested = False
+            return
+        if self._exit_requested or not install_session.active("Uninstall"):
+            return
+        self._exit_requested = True
+        # 包含非模态编辑框和设置窗口。不能替用户选择保存还是放弃表单。
+        if (self.qapp.activeModalWidget() or any(isinstance(w, QDialog) and w.isVisible()
+                                                for w in self.qapp.topLevelWidgets())):
+            return
+        self.quit(uninstall=True)
+
+    def quit(self, *, uninstall=False):
         """退出应用：确保事件循环与进程真正结束（失败也兜底强制退出）。"""
-        try:
-            log.info("程序退出")
+        if uninstall:
             try:
                 self.win.save_geometry()
+                if not self.store.save() or not self.config.save():
+                    return
             except Exception:
-                pass
-            try:
-                self.config.save()
-            except Exception:
-                pass
-            try:
-                self.store.save()
-            except Exception:
-                pass
+                log.exception("卸载前保存失败")
+                return
+        else:
+            for save in (self.win.save_geometry, self.config.save, self.store.save):
+                try:
+                    save()
+                except Exception:
+                    log.exception("退出前保存失败")
+        log.info("程序退出")
+        try:
+            self.hk.shutdown()
+        except Exception:
+            pass
         finally:
-            try:
-                self.hk.shutdown()
-            except Exception:
-                pass
             try:
                 self.tray.hide()
             except Exception:

@@ -305,7 +305,9 @@ class VersionTest(unittest.TestCase):
         versions = ["v1.3.0", "1.4.0-beta1", "v1.4.0-beta2", "1.4.0-rc1", "1.4.0"]
         keys = [updater.version_tuple(v) for v in versions]
         self.assertTrue(all(a < b for a, b in zip(keys, keys[1:])))
-        self.assertEqual(updater.changelog_versions(core.APP_VERSION)[0], core.APP_VERSION)
+        self.assertEqual(updater.changelog_versions("1.4.2-RC1")[0], "1.4.1")
+        self.assertEqual(updater.changelog_versions("1.4.1")[0], "1.4.1")
+        self.assertIn(core.APP_VERSION.split("-")[0], updater.CHANGELOGS)
 
 
 if __name__ == "__main__":

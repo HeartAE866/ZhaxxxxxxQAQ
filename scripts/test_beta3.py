@@ -8,7 +8,7 @@ from threading import Event
 from unittest.mock import Mock, patch
 
 from test_beta1 import BetaTest, qt, settle
-from qt_compat.QtCore import QPoint, Qt, QTimer
+from qt_compat.QtCore import QDateTime, QPoint, Qt, QTimer
 from qt_compat.QtGui import QColor, QImage, QPixmapCache
 from qt_compat.QtTest import QTest
 from qt_compat.QtWidgets import QDialog, QFileDialog, QMenu, QPushButton
@@ -93,6 +93,80 @@ class ImportTests(AppCase):
 
     def snapshot(self):
         return {str(p): p.read_bytes() if p.is_file() else None for p in self.src.rglob("*")}
+
+    def test_batch_times_and_order(self):
+        files = self.snapshot()
+        d = self.preview(self.src)
+        d.rule.setCurrentIndex(1)
+        self.assertEqual(d.mode.currentData(), "uniform")
+        first, last = d._selected()
+        first.created, last.created = "2023-04-06 10:05", "2024-05-03 14:25"
+        d.mode.setCurrentIndex(d.mode.findData("source"))
+        self.assertEqual(first.filing["groups"], ["财务", "2023年", "4月"])
+        self.assertIn("2 个分栏", d.destination.text())
+        d.mode.setCurrentIndex(d.mode.findData("uniform"))
+        stamp = QDateTime(self.now.replace(year=2025, month=8, minute=16))
+        d.archive_date.setDateTime(stamp)
+        self.assertIn("1 个分栏", d.destination.text())
+        def edit_stamp():
+            dialog = qt.activeModalWidget()
+            if dialog and dialog is not d:
+                dialog.findChild(projects.CalendarEdit).setDateTime(QDateTime(self.now.replace(month=9)))
+                dialog.accept()
+
+        QTimer.singleShot(40, edit_stamp)
+        d.tree.itemDoubleClicked.emit(d.tree.topLevelItem(d.rows.index(first)), 4)
+        self.assertEqual(first.filing["groups"][-1], "9月")
+        self.assertEqual(last.filing["groups"][-1], "8月")
+        d.apply_time.click()
+        self.submit(d)
+        imported = self.app.store.items[1:]
+        self.assertEqual([i["title"] for i in self.w._sorted_items(imported, False)], [first.name, last.name])
+        for item in imported:
+            self.assertEqual(core.group_path(item), ["财务", "2025年", "8月"])
+            self.assertEqual(core.archive_time(item), "2025-08-05 12:16")
+        self.assertEqual(files, self.snapshot())
+
+    def test_regroup_selected_items(self):
+        a = self.app
+        files = self.snapshot()
+        todo = a.store.items[0]
+        todo.update(deadline="2028-01-01 08:00", remind_advance=30)
+        record = core.new_item("record", "旧记录")
+        reminder = core.new_item("remind", "不变")
+        a.store.add(record)
+        a.store.add(reminder)
+        before = json.loads(json.dumps(a.store.items))
+        sw = self.settings()
+        sw._reload_data_list()
+        sw.data_list.selectAll()
+
+        def preview(dialog):
+            self.assertEqual(len(dialog.rows), 2)
+            self.assertEqual(dialog.mode.currentData(), "source")
+            dialog.rule.setCurrentIndex(1)
+            dialog.mode.setCurrentIndex(0)
+            dialog.archive_date.setDateTime(QDateTime(self.now.replace(year=2025, month=9)))
+            self.assertIn("财务", dialog.tree.topLevelItem(0).text(3))
+            with patch.object(a.store, "_write", return_value=False):
+                dialog.confirm.click()
+            self.assertEqual(before, a.store.items)
+            dialog.confirm.click()
+            return dialog.result()
+
+        with patch.object(settings, "run_qt", side_effect=preview):
+            sw.regroup_btn.click()
+        self.assertEqual(core.DataStore(a.store.path).items, a.store.items)
+        for old, item in zip(before[:2], (todo, record)):
+            self.assertEqual(core.group_path(item), ["财务", "2025年", "9月"])
+            self.assertEqual({k:v for k,v in item.items() if k != "filing"}, old)
+        self.assertEqual(before[-1], reminder)
+        self.assertEqual(files, self.snapshot())
+        for fmt in ("csv", "json"):
+            saved, = core.import_file(core.export_items([record], fmt))
+            self.assertEqual(saved["filing"], record["filing"])
+        path = Path(core.create_bound_folder(record, str(self.base)))
+        self.assertEqual(path.parent, self.base / "2026年" / "8月")
 
     def test_preview_filter_confirm_and_repeat(self):
         a = self.app
@@ -296,6 +370,88 @@ class ProgramTests(AppCase):
         self.exe.touch()
         self.lnk.touch()
 
+    def test_multiselect_and_independent_copy(self):
+        from programs import ProgramBatchDialog
+        self.lnk.write_bytes(b"shortcut + arguments")
+        paths = [str(self.exe), str(self.lnk), str(self.lnk), str(self.root / "missing.exe")]
+        self.app.add_item("program")
+        d = self.w.findChild(editor.ItemEditDialog)
+        d.tags_edit.setText("工具")
+
+        def preview(dialog):
+            self.assertIsInstance(dialog, ProgramBatchDialog)
+            self.assertEqual(len(dialog.rows), 2)
+            dialog._select(Qt.Unchecked)
+            self.assertFalse(dialog.confirm.isEnabled())
+            dialog._select(Qt.Checked)
+            dialog.rows[1][1].setText("常用程序")
+            dialog.confirm.click()
+            return dialog.result()
+
+        with patch.object(QFileDialog, "getOpenFileNames", return_value=(paths, "")), \
+                patch.object(editor, "run_qt", side_effect=preview), \
+                patch.object(self.app.store, "_write", wraps=self.app.store._write) as write:
+            d._browse_program()
+            write.assert_called_once()
+        self.assertEqual(d.result(), QDialog.Accepted)
+        self.start.assert_not_called()
+        self.lnk.rename(self.root / "移走.lnk")
+        store = core.DataStore(self.app.store.path)
+        exe, link = store.items[1:]
+        self.assertEqual(store.program_target(exe), str(self.exe))
+        self.assertEqual(link["title"], "常用程序")
+        self.assertEqual(link["tags"], ["工具"])
+        copy = Path(store.program_target(link))
+        self.assertEqual(copy.read_bytes(), b"shortcut + arguments")
+        self.app.open_program(link)
+        self.start.assert_called_once_with(str(copy))
+        edit = editor.ItemEditDialog(self.w, self.app.t, "program", self.app.store.items[-1])
+        edit.title_edit.setText("新名称")
+        edit._save()
+        self.assertEqual(self.app.store.items[-1]["title"], "新名称")
+        self.assertTrue(self.app.store.delete([link["id"]]))
+        self.assertFalse(copy.exists())
+        self.assertTrue((self.root / "移走.lnk").exists())
+
+    def test_overwrite_keeps_local_copy_without_trusting_import_path(self):
+        store = self.app.store
+        self.lnk.write_bytes(b"local shortcut")
+        work = core.new_item("program", "本地程序", program_path=str(self.lnk))
+        self.assertTrue(store.save_programs([(None, work)]))
+        copy = Path(store.program_target(store.items[-1]))
+        self.lnk.rename(self.root / "已移走.lnk")
+        sw = self.settings()
+        for fmt in ("csv", "json"):
+            source = dict(store.items[-1], program_copy="a" * 32 + ".lnk")
+            restored = core.import_file(core.export_items([source], fmt))
+            self.assertNotIn("program_copy", restored[0])
+            with patch.object(ConfirmDialog, "ask", return_value=(True, True)):
+                self.assertEqual(sw._do_import(restored), 1)
+            self.assertEqual(Path(store.program_target(store.items[-1])), copy)
+            self.assertEqual(copy.read_bytes(), b"local shortcut")
+
+    def test_backup_refresh_and_rollback(self):
+        from programs import ProgramBatchDialog
+        store = self.app.store
+        old = core.new_item("program", "老项目", program_path=str(self.lnk))
+        store.add(old)
+        d = editor.ItemEditDialog(self.w, self.app.t, "program")
+        dialog = ProgramBatchDialog(d, self.app.t, store, [], d._uncopied())
+        with patch.object(store, "_write", return_value=False):
+            dialog.confirm.click()
+        self.assertNotIn("program_copy", old)
+        self.assertFalse(list((self.root / "program_shortcuts").glob("*.lnk")))
+        dialog.confirm.click()
+        original = Path(store.shortcut_copy(old))
+        self.assertTrue(original.is_file())
+        self.lnk.write_bytes(b"new")
+        edit = editor.ItemEditDialog(self.w, self.app.t, "program", old)
+        edit.refresh_btn.setChecked(True)
+        edit._save()
+        self.assertEqual(Path(store.program_target(old)).read_bytes(), b"new")
+        self.assertFalse(original.exists())
+        self.assertTrue(self.lnk.exists())
+
     def choose_menu(self, show, name):
         labels = []
 
@@ -320,7 +476,7 @@ class ProgramTests(AppCase):
         self.choose_menu(w.btn_huo.click, "添加程序直达")
         d = w.findChild(editor.ItemEditDialog)
         self.assertEqual(d.item_type, "program")
-        with patch.object(QFileDialog, "getOpenFileName", return_value=(str(self.lnk), "")) as choose:
+        with patch.object(QFileDialog, "getOpenFileNames", return_value=([str(self.lnk)], "")) as choose:
             d._browse_program()
             self.assertTrue(choose.call_args.kwargs["options"] & QFileDialog.DontResolveSymlinks)
         self.assertEqual(d.title_edit.text(), self.lnk.stem)
@@ -337,15 +493,18 @@ class ProgramTests(AppCase):
         self.assertEqual(item["tags"], ["常用", "Design"])
         self.start.assert_not_called()
         QTest.mouseClick(row.findChild(QPushButton), Qt.LeftButton)
-        self.start.assert_called_once_with(str(self.lnk))
+        copy = Path(a.store.shortcut_copy(item))
+        self.assertTrue(copy.is_file())
+        self.start.assert_called_once_with(str(copy))
         self.start.reset_mock()
         d = editor.ItemEditDialog(w, a.t, "program", item)
-        d.saved.connect(a._commit_edit_item)
+        d.programs_saved.connect(w.refresh)
         d.program_edit.setText(f'"{self.exe}"')
         d._save()
         settle()
         self.assertEqual(core.DataStore(a.store.path).items[-1]["program_path"], str(self.exe))
         self.assertEqual(item["title"], "图片处理")
+        self.assertFalse(copy.exists())
         self.start.assert_not_called()
         with patch.object(core, "_start_exe") as launch:
             labels = self.choose_menu(lambda: a.item_context_menu(item, w.mapToGlobal(QPoint(10, 10))),
@@ -439,7 +598,7 @@ class ProgramTests(AppCase):
         src = self.root / "自定义 图标.png"
         self.assertTrue(image.save(str(src)))
         d = editor.ItemEditDialog(self.w, a.t, "program")
-        d.saved.connect(a._commit_new_item)
+        d.programs_saved.connect(self.w.refresh)
         d.program_edit.setText(str(self.exe))
         with patch.object(QFileDialog, "getOpenFileName", return_value=(str(src), "")):
             d.pick_icon.click()
@@ -464,7 +623,7 @@ class ProgramTests(AppCase):
         d.reject()
         self.assertEqual(item["program_icon"], encoded)
         d = editor.ItemEditDialog(self.w, a.t, "program", item)
-        d.saved.connect(a._commit_edit_item)
+        d.programs_saved.connect(self.w.refresh)
         d.reset_icon.click()
         self.assertFalse(d.reset_icon.isEnabled())
         d._save()
@@ -492,6 +651,16 @@ class ProgramTests(AppCase):
             self.assertEqual(first.pixmap().toImage(), second.pixmap().toImage())
             read.assert_called_once_with(path)
         self.start.assert_not_called()
+
+    def test_icon_finishing_after_qt_teardown(self):
+        from qt_compat import is_valid
+        from qt_compat.QtCore import QCoreApplication, QEvent
+        job = program_icons._Lookup(str(self.lnk))
+        job.deleteLater()
+        QCoreApplication.sendPostedEvents(job, QEvent.DeferredDelete)
+        self.assertFalse(is_valid(job))
+        with patch.object(program_icons, "_windows_icon", return_value=QImage()):
+            job.run()
 
     def test_missing_program_and_invalid_picture(self):
         d = editor.ItemEditDialog(self.w, self.app.t, "program")

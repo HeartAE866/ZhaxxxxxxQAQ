@@ -125,9 +125,8 @@ def build(lang, mode):
         (3, opening.geometry(), "left")])
 
     select = w.rule_combo.geometry()
-    ops = button("新建").geometry().united(button("删除").geometry())
-    capture(out, "rules", page, rows(select.top()-13, select.bottom()+12), [
-        (1, select, "combo"), (2, ops, "right")])
+    capture(out, "rules", page, rows(select.top()-13, w.group_preview.geometry().bottom()+8), [
+        (1, select, "combo"), (2, w.group_depth.geometry(), "combo")])
 
     tree = w.rule_tree
     tree.setCurrentItem(w._rule_items[2])
@@ -174,23 +173,21 @@ def build(lang, mode):
         (source / name).mkdir(parents=True, exist_ok=True)
     a.store.items = [core.new_item("record", names[1], folder=str(source/names[1]))]
     preview = ProjectImportDialog(w, t, a.store, str(source))
-    preview.resize(704, 324)
+    preview.resize(1030, 420)
     preview.show()
     wait_until(preview.browse.isEnabled)
     # 展示便于理解的示例路径和日期，隐藏机器上的临时目录。
     preview.source.setText(r"D:\Archive" if en else r"D:\历史项目")
-    for i in range(3):
-        preview.tree.topLevelItem(i).setText(1, f"2026-08-0{5+i} 10:30")
+    for i, row in enumerate(preview.rows):
+        row.created = f"{2023+i}-08-0{5+i} 10:30"
+        row.path = os.path.join(preview.source.text(), row.name)
+    preview._render()
     preview.tree.topLevelItem(2).setCheckState(0, Qt.Unchecked)
     preview.tree.clearFocus()
     layout()
-    tree = preview.tree
-    choices = tree.visualItemRect(tree.topLevelItem(0)).united(tree.visualItemRect(tree.topLevelItem(2)))
-    choices.moveTopLeft(tree.viewport().mapTo(preview, choices.topLeft()))
-    choices.setWidth(162)
     capture(out, "import", preview, preview.rect(), [
         (1, rect(preview, preview.source), "right"),
-        (2, choices.adjusted(1, 1, 0, -1), "right"),
+        (2, rect(preview, preview.rule).united(rect(preview, preview.archive_date)), "combo"),
         (3, rect(preview, preview.confirm), "right")])
     preview.reject()
     w.close()

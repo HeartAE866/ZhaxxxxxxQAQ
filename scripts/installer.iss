@@ -57,6 +57,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 Name: "autostart"; Description: "{cm:AutoStartProgram,{#Title}}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
+; A reinstall may reuse an existing directory. Never remove it while nonempty.
+[Dirs]
+Name: "{app}"; Flags: uninsalwaysuninstall
+
 [Files]
 Source: "{#SourceDir}\{#Exe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -76,7 +80,7 @@ Name: "{userprograms}\{#Title}"; Filename: "{app}\{#Exe}"
 
 [Run]
 Filename: "{app}\{#Exe}"; Description: "{cm:LaunchProgram,{#Title}}"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\{#Exe}"; Flags: nowait skipifnotsilent; Check: RestartUpdatedApp
+Filename: "{app}\{#Exe}"; Parameters: "--updated-from={code:UpdateHash}"; Flags: nowait skipifnotsilent; Check: RestartUpdatedApp
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "ZhaxxxxxxQAQ"; ValueData: """{app}\{#Exe}"""; Tasks: autostart
@@ -89,6 +93,12 @@ var
 function RestartUpdatedApp(): Boolean;
 begin
   Result := Updating;
+end;
+
+function UpdateHash(Param: String): String;
+begin
+  Result := '';
+  if Updating then Result := Lowercase(GetSHA256OfFile(ExpandConstant('{srcexe}')));
 end;
 
 #ifdef Win7
@@ -131,16 +141,108 @@ begin
   end;
 end;
 
-#ifndef UpgradeTest
+function Localized(const ZH, EN: String): String;
+begin
+  if ActiveLanguage() = 'english' then Result := EN else Result := ZH;
+end;
+
+function Attributes(Path: String): Cardinal;
+  external 'GetFileAttributesW@kernel32.dll stdcall';
+
+function Linked(const Path: String): Boolean;
+var
+  Flags: Cardinal;
+begin
+  Flags := Attributes(Path);
+  Result := (Flags <> $FFFFFFFF) and ((Flags and $400) <> 0);
+end;
+
+procedure StopUninstall(const Reason: String);
+begin
+  Log(Reason);
+  if not UninstallSilent then MsgBox(Reason, mbError, MB_OK);
+  Abort;
+end;
+
+procedure PrepareRemoval;
+var
+  Root, Exe, Mode, Key: String;
+  Code: Integer;
+begin
+  Root := ExpandConstant('{app}');
+  Exe := Root + '\{#Exe}';
+  Key := Lowercase(GetSHA256OfUnicodeString(Lowercase(Root)));
+  CreateMutex('Local\ZhaxxxxxxQAQ.Uninstall.' + Key);
+  if Linked(Root) or Linked(Exe) or Linked(Root + '\_internal') or
+     Linked(Root + '\installed.txt') then
+    StopUninstall(Localized('安装目录包含不安全的链接，已停止卸载。',
+                            'Unsafe link in installation directory. Uninstall stopped.'));
+  if not FileExists(Exe) or not FileExists(Root + '\installed.txt') then
+    StopUninstall(Localized('安装文件不完整，请先覆盖安装同一版本再卸载。',
+                            'Missing installation files. Repair this version before uninstalling.'));
+  if UninstallSilent then Mode := 'keep' else Mode := 'ask';
+#ifdef UpgradeTest
+  if ExpandConstant('{param:TESTPURGE|}') = '1' then begin
+    CreateMutex('Local\ZhaxxxxxxQAQ.Fixture.' + Key);
+    Mode := 'fixture';
+  end;
+#endif
+  if not Exec(Exe, '--prepare-uninstall ' + Mode + ' ' + ActiveLanguage(), Root,
+              SW_SHOWNORMAL, ewWaitUntilTerminated, Code) then Code := 2;
+  if Code = 1 then Abort;
+  if Code = 3 then
+    StopUninstall(Localized('请保存并关闭编辑和设置窗口，确认可保存数据后从托盘退出，再重试。',
+                            'Save your edits, close settings, then exit from the tray and retry.'));
+  if Code <> 0 then
+    StopUninstall(Localized('无法安全完成清理。请备份数据，检查文件占用、权限和目录链接后重试。',
+                            'Cleanup stopped. Back up your data and check for locked files, permissions or links.'));
+end;
+
+{ An in-place upgrade reuses existing runtime directories. Only prune empty ones. }
+procedure TrimRuntime(const Folder: String);
+var
+  Entry: TFindRec;
+begin
+  if not DirExists(Folder) or Linked(Folder) then Exit;
+  if FindFirst(Folder + '\*', Entry) then begin
+    try
+      repeat
+        if ((Entry.Attributes and $10) <> 0) and (Entry.Name <> '.') and
+           (Entry.Name <> '..') and ((Entry.Attributes and $400) = 0) then
+          TrimRuntime(Folder + '\' + Entry.Name);
+      until not FindNext(Entry);
+    finally
+      FindClose(Entry);
+    end;
+  end;
+  RemoveDir(Folder);
+end;
+
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 var
-  Cmd, Key: String;
+  Cmd, Key, Root, Exe: String;
 begin
+  Root := ExpandConstant('{app}');
+  Exe := Root + '\{#Exe}';
   if Step = usUninstall then begin
+    PrepareRemoval;
+#ifndef UpgradeTest
     Key := 'Software\Microsoft\Windows\CurrentVersion\Run';
     if RegQueryStringValue(HKCU, Key, 'ZhaxxxxxxQAQ', Cmd) and
-       (CompareText(Cmd, '"' + ExpandConstant('{app}\{#Exe}') + '"') = 0) then
-      RegDeleteValue(HKCU, Key, 'ZhaxxxxxxQAQ');
+       (CompareText(RemoveQuotes(Trim(Cmd)), Exe) = 0) and
+       not RegDeleteValue(HKCU, Key, 'ZhaxxxxxxQAQ') then
+      StopUninstall(Localized('无法移除本程序的开机启动项。', 'Could not remove this auto-start entry.'));
+#endif
+  end;
+  if Step = usPostUninstall then begin
+    TrimRuntime(Root + '\_internal');
+    RemoveDir(Root);
+    if FileExists(Exe) or DirExists(Root + '\_internal') or FileExists(Root + '\installed.txt') then begin
+      Log('Check residual files in ' + Root);
+      if not UninstallSilent then
+        MsgBox(Localized('仍有文件被占用或存在未识别的文件。请检查以下目录，勿删除个人文件。',
+                         'Locked or unknown files remain. Check this folder and keep your work.') + #13#10 + Root,
+               mbInformation, MB_OK);
+    end;
   end;
 end;
-#endif

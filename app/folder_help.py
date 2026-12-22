@@ -32,12 +32,12 @@ GUIDES = {
             "更换父目录不会移动已绑定的项目。想把磁盘上的旧项目加到列表里，请用「批量导入项目」。"),
         "import": Topic("批量导入项目", "怎样一次添加一批已有项目？", (
             "点击「批量导入项目…」，选择直接包含项目的父目录。选错了可点「重新选择…」。",
-            "核对名称和创建时间。可导入的项目默认全选，取消勾选不需要的项目。已绑定的目录和目录链接会跳过。",
-            "点击「导入选中项目」。每个选中的文件夹会生成一条工作记录，按文件夹的创建年月归档。"),
+            "选择分栏规则和归档时间。默认整批统一时间，也可以按文件夹创建时间归档，或双击某一行单独调整。",
+            "核对目标分栏和路径，取消勾选不需要的项目，再点「导入选中项目」。之后可在「数据管理」中批量重新归类。"),
             "只绑定原路径，不复制或移动文件，也不会更改默认父目录。只扫描下一层，不会把项目里的素材目录也导入。"),
         "rules": Topic("生成规则", "不同的工作怎样分开存放？", (
-            "在下拉框中选择要查看或修改的规则，例如「设计项目」。下方会显示这条规则的层级。",
-            "点击「新建」添加另一套规则，用「重命名」给它起名。删除规则会保留磁盘上已建好的文件夹。",
+            "选择已有规则，或点「新建」创建一套规则。下方表格显示实际文件夹层级。",
+            "选择「主页分栏」深度并查看预览。自动模式最多使用项目名之前的前三层。改规则不会移动旧项目。",
             "在「来活了 → 开始新工作」中，找到「文件夹」，选择要用的规则并保存。"),
             "保存后，首次点击事项右侧的文件夹图标才会创建目录。循环任务有单独的存放位置。"),
         "levels": Topic("文件夹层级", "怎样按年份、月份和项目分层？", (
@@ -64,12 +64,12 @@ GUIDES = {
             "Changing the base folder leaves linked projects in place. Use Import projects to add existing folders to your list."),
         "import": Topic("Import projects", "How do I add existing projects in bulk?", (
             "Click Import projects and select the folder that contains your projects. Use Change to pick another location.",
-            "Check names and creation dates. Clear any unwanted selections. Linked folders and directory links are skipped.",
-            "Click Import selected. Each selected folder becomes a work record grouped by its creation year and month."),
+            "Choose a grouping rule. Use one time for all folders, use creation times, or double-click a row to set its time.",
+            "Review the groups and paths, uncheck unwanted rows and click Import selected. You can regroup items later in Data Management."),
             "Only immediate subfolders are linked. Files stay in place and your default base folder stays the same."),
         "rules": Topic("Rules", "How do I organize different kinds of work?", (
-            "Pick a rule such as Design Projects. The table below shows its folder structure.",
-            "Use New to add a rule and Rename to name it. Deleting a rule leaves existing folders in place.",
+            "Pick a rule or click New. The table below shows its folder structure.",
+            "Preview Home groups. Auto uses up to three levels before the project name. Existing items stay in place.",
             "In Get to Work, start a new task. Pick the rule in the Folder field and save."),
             "The first click on the task’s folder icon creates the folders. Recurring tasks use a separate folder."),
         "levels": Topic("Folder levels", "How do I organize work by year and month?", (

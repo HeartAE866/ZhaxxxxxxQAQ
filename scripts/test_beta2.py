@@ -11,6 +11,7 @@ from qt_compat.QtWidgets import QMenu, QStyle, QStyleOptionSlider
 
 import core
 import main
+import main_window
 import theme
 
 
@@ -59,6 +60,73 @@ class DesktopTest(BetaTest):
 
     def visible_rows(self):
         return [r for r in self.w._rows if r.isVisible()]
+
+    def move_group(self, key, target, after=True):
+        w = self.w
+        h = w._group_headers[key] if key else w.sticky
+        other = w._group_headers[target]
+        pos = h.mapFromGlobal(other.mapToGlobal(QPoint(10, other.height() - 3 if after else 2)))
+        QTest.mousePress(h, Qt.LeftButton, pos=h.rect().center())
+        drag_to(h, pos)
+        QTest.mouseRelease(h, Qt.LeftButton, pos=pos)
+        layout()
+
+    def test_sibling_drag_order_and_reopen(self):
+        w = self.w
+        for key in ("m2026_11", "m2026_10", "y2025", "recur", "link"):
+            w.toggle_group(key)
+        layout()
+        self.move_group("m2026_11", "m2026_10")
+        self.assertLess(self.offset("m2026_10"), self.offset("m2026_11"))
+        self.assertFalse(w.is_group_open("m2026_11"))
+        self.move_group("m2026_10", "y2025")
+        self.assertLess(self.offset("m2026_10"), self.offset("m2026_11"))
+        self.move_group("link", "y2026", False)
+        self.assertLess(self.offset("link"), self.offset("y2026"))
+        self.assertLess(self.offset("m2026_11"), self.offset("y2025"))
+        a = self.app
+        a.config = core.Config(a.config.path)
+        w.hide()
+        w.deleteLater()
+        a.win = self.w = main.FloatWindow(a)
+        layout()
+        self.assertLess(self.offset("link"), self.offset("y2026"))
+        self.assertLess(self.offset("m2026_10"), self.offset("m2026_11"))
+        self.assertFalse(self.w.is_group_open("m2026_10"))
+        header = self.w._group_headers["m2026_10"]
+        QTest.mouseClick(header.title, Qt.LeftButton)
+        self.assertTrue(self.w.is_group_open("m2026_10"))
+
+    def test_sibling_drag_during_search_and_failed_write(self):
+        w = self.w
+        w.set_all_groups(False)
+        layout()
+        with patch.object(self.app.config, "save", return_value=False), patch.object(main.Toast, "show_text"):
+            self.move_group("y2025", "y2026", False)
+        self.assertIsNone(self.app.config.get("window", "group_order"))
+        self.assertLess(self.offset("y2026"), self.offset("y2025"))
+        w.search.setText("资料")
+        w._apply_search()
+        w.toggle_group("y2026")
+        w.toggle_group("y2025")
+        layout()
+        self.move_group("y2025", "y2026", False)
+        w.search.clear()
+        layout()
+        self.assertEqual([h.key for h in w._group_headers.values() if not h.parent_key],
+                         ["y2025", "y2026", "recur", "link"])
+
+    def test_drag_sticky_group_with_children(self):
+        w = self.w
+        before = [i["id"] for i in self.app.store.items]
+        self.bar.setValue(self.offset("m2026_10") - 110)
+        self.assertEqual(w._sticky_key, "m2026_11")
+        self.move_group(None, "m2026_10")
+        self.assertLess(self.offset("m2026_10"), self.offset("m2026_11"))
+        self.assertTrue(w.is_group_open("m2026_11"))
+        self.assertEqual(before, [i["id"] for i in self.app.store.items])
+        self.assertTrue(w._drop_line.isHidden())
+        self.assertFalse(w._group_scroll.isActive())
 
     def test_clear_and_restore(self):
         w = self.w
@@ -206,7 +274,8 @@ class DesktopTest(BetaTest):
         before = dict(w.expanded)
         with patch.object(w, "_do_rebuild", wraps=w._do_rebuild) as rebuild:
             labels = self.select_menu(month.title, "收起此分栏")
-            self.assertEqual([s for s in labels if s], ["收起此分栏", "全部收起", "全部展开"])
+            self.assertEqual([s for s in labels if s], ["在这里开始新工作", "登记以往工作（选择时间）",
+                             "批量导入项目…", "收起此分栏", "自定义分栏名称", "全部收起", "全部展开"])
             self.assertEqual(w.expanded, dict(before, m2026_11=False))
             self.assertEqual(len(self.visible_rows()), 48)
             self.select_menu(year, "收起此分栏")
@@ -220,6 +289,72 @@ class DesktopTest(BetaTest):
             self.assertEqual(w.expanded, before)
             self.assertEqual(len(self.visible_rows()), 60)
             rebuild.assert_not_called()
+
+    def test_custom_group_titles_menu_and_sticky(self):
+        w = self.w
+        headers = w._group_headers
+        before = dict(w.expanded)
+        with patch.object(main_window.InputDialog, "get_text", return_value=("  本年度  ", True)):
+            self.select_menu(headers["y2026"].title, "自定义分栏名称")
+        self.assertEqual(headers["y2026"].title.text(), "本年度")
+        self.assertEqual(headers["m2026_11"].breadcrumb, "本年度  /  11月")
+        self.bar.setValue(self.offset("m2026_10") + 60)
+        layout()
+        previous = self.bar.value()
+        with patch.object(main_window.InputDialog, "get_text", return_value=("采购", True)):
+            self.select_menu(w.sticky, "自定义分栏名称")
+        self.assertEqual(w.sticky.text(), "本年度  /  采购")
+        self.assertEqual(self.bar.value(), previous)
+        self.assertEqual(w.expanded, before)
+        self.assertEqual(headers["m2026_11"].full_title, "11月")
+        self.app.config = core.Config(self.app.config.path)
+        w.refresh(fit=False)
+        layout()
+        self.assertEqual(headers["m2026_10"].breadcrumb, "本年度  /  采购")
+        self.select_menu(headers["m2026_10"], "恢复默认分栏名称")
+        self.assertEqual(headers["m2026_10"].breadcrumb, "本年度  /  10月")
+        self.assertEqual(core.group_display_path(self.app.config, ["2026年", "10月"]), ["本年度", "10月"])
+
+    def test_custom_group_titles_isolated_and_rollback(self):
+        w, a = self.w, self.app
+        with patch.object(main_window.InputDialog, "get_text", return_value=("常用", True)):
+            w._rename_group("link")
+            w._rename_group("recur")
+        self.assertEqual(w._group_headers["link"].full_title, "常用")
+        with patch.object(a.config, "save", return_value=False), patch.object(main.Toast, "show_text"):
+            w._rename_group("link", reset=True)
+        self.assertEqual(a.config.get("window", "group_names", "link"), "常用")
+        with patch.object(main_window.InputDialog, "get_text", return_value=("", False)):
+            w._rename_group("link")
+        self.assertEqual(w._group_headers["link"].full_title, "常用")
+        with patch.object(main_window.InputDialog, "get_text", return_value=(" ", True)):
+            w._rename_group("link")
+        self.assertEqual(w._group_headers["link"].full_title, "网址直达")
+        self.assertEqual(w._group_headers["recur"].full_title, "常用")
+
+    def test_rule_group_title_real_input(self):
+        w, a = self.w, self.app
+        for parent in ("设计", "摄影"):
+            rule = {"levels": [{"template": t} for t in (parent, "{Y}年", "{M}月", "{name}")]}
+            item = core.new_item("record", "海报")
+            item["filing"] = core.make_filing(rule, self.now.date(), "海报")
+            a.store.items.append(item)
+        w.refresh(fit=False)
+        layout()
+
+        def enter_name():
+            dialog = qt.activeModalWidget()
+            if isinstance(dialog, main_window.InputDialog):
+                dialog.line.setText("设计 & 排版")
+                QTest.keyClick(dialog.line, Qt.Key_Return)
+            elif dialog:
+                dialog.reject()
+
+        QTimer.singleShot(40, enter_name)
+        w._rename_group("g:设计/2026年/8月")
+        self.assertEqual(core.group_display_path(a.config, ["设计", "2026年", "8月"])[-1], "设计 & 排版")
+        self.assertEqual(w._group_headers["g:摄影/2026年/8月"].full_title, "8月")
+        self.assertEqual(core.group_path(a.store.items[-2]), ["设计", "2026年", "8月"])
 
     def test_single_group_menu_on_sticky_and_independent_sections(self):
         w = self.w

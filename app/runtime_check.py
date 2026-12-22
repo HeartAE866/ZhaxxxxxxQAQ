@@ -19,7 +19,9 @@ def check():
     from main_window import FloatWindow
     from program_icons import _windows_icon
     from settings import SettingsWindow
-    from updater import changelog_versions
+    from updater import CHANGELOGS, changelog_versions
+    from projects import ProjectImportDialog
+    from programs import ProgramBatchDialog
 
     core.install_excepthook()
     qt = QApplication([])
@@ -43,6 +45,14 @@ def check():
         sw = app.settings_win = SettingsWindow(app)
         sw.goto_folder_page()
         sw.show()
+        regroup = ProjectImportDialog(sw, app.t, app.store, items=app.store.items)
+        if not regroup.confirm.isEnabled() or not regroup.tree.topLevelItem(0).text(3):
+            raise RuntimeError("Grouping preview failed")
+        regroup.reject()
+        batch = ProgramBatchDialog(app.win, app.t, app.store, [sys.executable])
+        if not batch.confirm.isEnabled():
+            raise RuntimeError("Program preview failed")
+        batch.reject()
         loop = QEventLoop()
         QTimer.singleShot(80, loop.quit)
         run_qt(loop)
@@ -53,7 +63,8 @@ def check():
                 or _windows_icon(sys.executable).isNull()
                 or len(sw.findChildren(HelpButton)) != 6
                 or app.win.grab().isNull() or sw.grab().isNull()
-                or changelog_versions(core.APP_VERSION)[0] != core.APP_VERSION
+                or not changelog_versions(core.APP_VERSION)
+                or core.APP_VERSION.split("-")[0] not in CHANGELOGS
                 or core.DataStore(app.store.path).items != app.store.items):
             raise RuntimeError("Runtime or resources check failed")
         sw.close()
