@@ -22,7 +22,7 @@ A frameless, frosted-glass floating widget on your desktop: auto-created project
 | Windows 10 (1809+) / Windows 11 | [Gitee 直下](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.1/ZhaxxxxxxQAQ_Setup_v1.4.1.exe) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.1/ZhaxxxxxxQAQ_Setup_v1.4.1.exe) | [Gitee 直下](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.1/ZhaxxxxxxQAQ_Portable_v1.4.1.zip) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.1/ZhaxxxxxxQAQ_Portable_v1.4.1.zip) |
 | Windows 7 SP1 | [Gitee 直下](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.1-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.1.exe) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.1-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.1.exe) | [Gitee 直下](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.1-win7/ZhaxxxxxxQAQ_Win7_x64_Portable_v1.4.1.zip) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.1-win7/ZhaxxxxxxQAQ_Win7_x64_Portable_v1.4.1.zip) |
 
-请将两种版本放在不同目录，升级前备份整个应用目录及外部项目。Win7 和 Win10 实机验收待完成。
+[使用说明](使用说明.md) · [系统兼容性与常见问题](docs/COMPATIBILITY.md)
 
 [Gitee](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases) · [GitHub Releases](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases)
 
@@ -75,7 +75,7 @@ Download the installer from [Gitee Releases](https://gitee.com/HeartAE86/Zhaxxxx
 
 **If GitHub is unavailable:** use the direct Gitee file links above or [Gitee Releases](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases). These downloads do not require GitHub. Starting with v1.4.1 both checks and downloads can switch to Gitee. If an older client cannot reach its update sources, download the matching package once and upgrade in place without uninstalling.
 
-> Back up data and projects before removing or upgrading v1.3.0.
+> Before upgrading, exit from the tray and back up your data and projects. If you already use an earlier v1.4.1 build, download the matching package and upgrade in place.
 
 ---
 
@@ -131,7 +131,7 @@ Download the installer from [Gitee Releases](https://gitee.com/HeartAE86/Zhaxxxx
 ## Run from Source / 源码运行（开发）
 
 ```bash
-# Python 3.10+（开发环境使用 3.14）
+# Python 3.14 x64
 python -m venv venv
 venv\Scripts\activate
 pip install -r requirements.txt
@@ -148,7 +148,7 @@ The tray icon prefers a `图标.png` on the user's Desktop and falls back to `re
 
 ## Packaging / 打包发布
 
-先按[双环境说明](docs/Win7-beta5.md)准备 Python、PyInstaller 和 Inno Setup 6，然后在项目根目录运行。
+先按[构建指南](docs/BUILD.md)准备 Python、PyInstaller 和 Inno Setup 6，然后在项目根目录运行。
 
 ```powershell
 .\build\rebuild.ps1 both
@@ -175,5 +175,5 @@ ZhaxxxxxxQAQ\
 
 [MIT](LICENSE) © ZhaxxxxxxQAQ
 
-本应用完全开源且免费，任何向你收费的都是骗子。
-This app is fully open source and free. Anyone charging you for this app is a scammer.
+本应用采用 MIT 许可证开源，官方发行版免费下载。
+This app is open source under the MIT license. Official releases are free to download.

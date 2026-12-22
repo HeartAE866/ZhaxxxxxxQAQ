@@ -28,3 +28,19 @@ jieping/
 
 # 版本存档（本地独立存档，不入 git）
 版本存档/
+
+# 本地开发记录、候选版验收和构建日志（仅保存在开发机）
+/HANDOVER_WIND.md
+/aqtinstall.log
+/docs/Gitee更新回退排查.md
+/docs/RELEASE_NOTES_v1.4.0-RC1.md
+/docs/Win7-beta5.md
+/docs/v1.4.0-RC1.md
+/docs/v1.4.0-beta7.md
+/docs/v1.4.0-开工计划.md
+/docs/v1.4.0.md
+/docs/*-验收.md
+/docs/*-开工计划.md
+/docs/RELEASE_NOTES_*-RC*.md
+/docs/RELEASE_NOTES_v1.4.2.md
+/docs/internal/

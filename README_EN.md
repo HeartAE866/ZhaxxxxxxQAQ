@@ -3,7 +3,7 @@
 A frameless, frosted-glass floating widget that sits on your desktop: work logs, todos, recurring tasks, reminders, and an off-work countdown.
 Tasks and settings stay in the app folder. You can work offline. Disable startup update checks in Settings → About to avoid automatic requests to GitHub or the backup mirror.
 
-![Version](https://img.shields.io/badge/source-v1.4.0-blue)
+![Version](https://img.shields.io/badge/source-v1.4.1-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Python](https://img.shields.io/badge/Python-3.14+-8A2BE2)
 ![PySide6](https://img.shields.io/badge/UI-PySide6-4fc3f7)
@@ -12,16 +12,16 @@ Tasks and settings stay in the app folder. You can work offline. Disable startup
 
 ---
 
-## v1.4.0 · Download
+## v1.4.1 · Download
 
-Bulk project linking, program shortcuts, sticky headings, illustrated help and desktop mode for Win+D. See the [release notes](docs/RELEASE_NOTES_v1.4.0.md).
+Custom project groups, multi-select shortcuts, batch regrouping, data-preserving uninstall, unified icons and Gitee update fallback. See the [release notes](docs/RELEASE_NOTES_v1.4.1.md).
 
 | Windows x64 | Installer | Portable |
 | --- | --- | --- |
-| Windows 10 (1809+) / Windows 11 | [Gitee direct](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.0/ZhaxxxxxxQAQ_Setup_v1.4.0.exe) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0/ZhaxxxxxxQAQ_Setup_v1.4.0.exe) | [Gitee direct](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.0/ZhaxxxxxxQAQ_Portable_v1.4.0.zip) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0/ZhaxxxxxxQAQ_Portable_v1.4.0.zip) |
-| Windows 7 SP1 | [Gitee direct](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.0-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.0.exe) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.0.exe) | [Gitee direct](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.0-win7/ZhaxxxxxxQAQ_Win7_x64_Portable_v1.4.0.zip) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.0-win7/ZhaxxxxxxQAQ_Win7_x64_Portable_v1.4.0.zip) |
+| Windows 10 (1809+) / Windows 11 | [Gitee direct](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.1/ZhaxxxxxxQAQ_Setup_v1.4.1.exe) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.1/ZhaxxxxxxQAQ_Setup_v1.4.1.exe) | [Gitee direct](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.1/ZhaxxxxxxQAQ_Portable_v1.4.1.zip) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.1/ZhaxxxxxxQAQ_Portable_v1.4.1.zip) |
+| Windows 7 SP1 | [Gitee direct](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.1-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.1.exe) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.1-win7/ZhaxxxxxxQAQ_Win7_x64_Setup_v1.4.1.exe) | [Gitee direct](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases/download/v1.4.1-win7/ZhaxxxxxxQAQ_Win7_x64_Portable_v1.4.1.zip) · [GitHub](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases/download/v1.4.1-win7/ZhaxxxxxxQAQ_Win7_x64_Portable_v1.4.1.zip) |
 
-Use separate folders. Back up your app directory and external projects before upgrading. Windows 7 and 10 device tests are pending.
+[User manual](使用说明.md) · [System compatibility and troubleshooting](docs/COMPATIBILITY.md)
 
 [Gitee](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases) · [GitHub Releases](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases)
 
@@ -57,30 +57,30 @@ Use separate folders. Back up your app directory and external projects before up
 - **Data management**: full-text search, type filters, JSON/CSV export/import (duplicate-safe), guarded deletion, tag manager, recurring history
 - **Auto-start**: registry Run key, toggleable in settings
 - **🌐 Bilingual**: Simplified Chinese / English UI, switchable in Settings → Personalization
-- **v1.4.0 installers** weigh 27.3 MiB for standard x64 and 26.3 MiB for the Windows 7 x64 edition.
+- **v1.4.1 installers** weigh 27.9 MiB for standard x64 and 26.8 MiB for the Windows 7 x64 edition.
 
 ![Settings](docs/screenshots/settings_en.png)
 
 ## Install
 
 Download the installer from [Gitee Releases](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases) or [GitHub Releases](https://github.com/HeartAE866/ZhaxxxxxxQAQ/releases)
-(`ZhaxxxxxxQAQ_Setup_v1.4.0.exe`) and run it.
+(`ZhaxxxxxxQAQ_Setup_v1.4.1.exe`) and run it.
 During install you can choose Simplified Chinese / English, pick the install path,
 and decide whether to create a desktop shortcut or enable auto-start.
 
-**If GitHub is unavailable:** use the direct Gitee file links above or [Gitee Releases](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases). These downloads do not require GitHub. The in-app updater uses separate sources; if it fails, download the matching package from Gitee manually.
+**If GitHub is unavailable:** use the direct Gitee file links above or [Gitee Releases](https://gitee.com/HeartAE86/ZhaxxxxxxQAQ/releases). These downloads do not require GitHub. Starting with v1.4.1, update checks and downloads automatically try Gitee when GitHub is unavailable. If an older client cannot access its update sources, download the matching package from Gitee and upgrade in place. The same manual upgrade applies to earlier v1.4.1 builds.
 
-**Portable build**: a no-install `ZhaxxxxxxQAQ_Portable_v1.4.0.zip` is also provided —
+**Portable build**: a no-install `ZhaxxxxxxQAQ_Portable_v1.4.1.zip` is also provided —
 extract and run; data lives inside the extracted folder.
 
 > Back up data and projects before removing or upgrading v1.3.0.
 > The v1.3.0 uninstaller deletes data and project folders inside the installation directory.
-> v1.4.0 removes that cleanup rule. Exit via the tray and back up your configuration, data, projects and exports before upgrading.
+> v1.4.0 removed that cleanup rule. Exit via the tray and back up your configuration, data, projects and exports before upgrading.
 
 ## Run from Source (Development)
 
 ```bash
-# Python 3.10+ (3.14 used in development)
+# Python 3.14 x64
 python -m venv venv
 venv\Scripts\activate
 pip install -r requirements.txt
@@ -97,7 +97,7 @@ same for the donation QR (`赞赏码.png` on Desktop, fallback `resources\donati
 
 ## Packaging
 
-Prepare the two Python environments, PyInstaller and Inno Setup 6 using the [build notes](docs/Win7-beta5.md). Run from the project root.
+Prepare the two Python environments, PyInstaller and Inno Setup 6 using the [build guide](docs/BUILD.md). Run from the project root.
 
 ```powershell
 .\build\rebuild.ps1 both
@@ -124,4 +124,4 @@ ZhaxxxxxxQAQ\
 
 [MIT](LICENSE) © ZhaxxxxxxQAQ
 
-Fully open source and free. Anyone charging you for this app is a scammer.
+Open source under the MIT license. Official releases are free to download.
