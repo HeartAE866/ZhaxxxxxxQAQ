@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -120,12 +121,12 @@ def live_uninstall(base, target, edition):
 def verify_restart(base, target, edition, legacy):
     args = [base / "test.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
     if legacy:
-        assert target == base / "legacy-app"
+        assert target != base / "legacy-app" and not (base / "legacy-app").exists()
     else:
         args.extend([f"/DIR={target}", "/RESTARTAPP=1"])
     log = target / "logs/app.log"
     before = log.read_bytes() if log.exists() else b""
-    subprocess.run(args, env=dict(os.environ, QT_QPA_PLATFORM="offscreen"), check=True, timeout=90)
+    subprocess.run(args, cwd=target, env=dict(os.environ, QT_QPA_PLATFORM="offscreen"), check=True, timeout=90)
     after = log.read_bytes()
     assert after.startswith(before)
     added = after[len(before):].decode("utf8")
@@ -134,9 +135,22 @@ def verify_restart(base, target, edition, legacy):
     print("PASS", edition, "restart", "legacy" if legacy else "explicit directory", flush=True)
 
 
-def verify(edition, previous):
+def verify_legacy_refusal(base, target, case, explicit=False, registered=None):
+    """The no-/DIR legacy invocation must never create a new default install."""
+    args = [base / "test.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
+    if explicit:
+        args.extend([f"/DIR={target}", "/RESTARTAPP=1"])
+    if registered is not None:
+        args.append(f"/TESTREGISTERED={registered}")
+    result = subprocess.run(args, cwd=target if target.is_dir() else base, timeout=60)
+    assert result.returncode != 0, case
+    assert not (base / "legacy-app").exists(), case
+    print("PASS fail-closed", case, flush=True)
+
+
+def verify(edition, previous, old_portable=None):
     win7 = edition == "win7"
-    old = OUTPUT.parent / ("v" + previous) / package_name(previous, win7, True)
+    old = Path(old_portable).resolve() if old_portable else OUTPUT.parent / ("v" + previous) / package_name(previous, win7, True)
     current = OUTPUT / package_name(VERSION, win7, True)
     with tempfile.TemporaryDirectory(prefix="升级测试 ", dir=BUILD) as tmp, patch.dict(
             os.environ, LOCALAPPDATA=tmp, TEMP=tmp, TMP=tmp, QT_QPA_PLATFORM="offscreen"):
@@ -146,8 +160,14 @@ def verify(edition, previous):
             package.extractall(source)
         (source / "installed.txt").write_text(edition, encoding="ascii")
         compile_installer(source, base, "test.exe", win7, isolated=True)
+        unknown = base / "没有旧软件的目录"
+        unknown.mkdir()
+        verify_legacy_refusal(base, unknown, "unregistered unknown origin")
+        verify_legacy_refusal(base, base / "不存在的更新路径", "invalid explicit update path", explicit=True)
+        assert not (base / "不存在的更新路径").exists()
         fresh = base / "全新 安装"
         install(base / "test.exe", fresh)
+        verify_legacy_refusal(base, unknown, "stale registry pointing to modern installation", registered=fresh)
         assert not (fresh / "logs/app.log").exists()
         assert (fresh / "config.json").read_text("utf-8-sig") == '{"language":"en"}'
         assert len(list(fresh.glob("TestLinks/*.lnk"))) == 1
@@ -158,7 +178,7 @@ def verify(edition, previous):
         install(base / "test.exe", fresh)
         live_uninstall(base, fresh, edition)
         for mode in ("便携", "安装"):
-            target = base / ("legacy-app" if mode == "安装" else mode)
+            target = base / ("旧 自定义安装 非默认目录" if mode == "安装" else mode)
             with ZipFile(old) as package:
                 package.extractall(target)
             if mode == "安装":
@@ -175,11 +195,27 @@ def verify(edition, previous):
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_bytes(data.encode("utf8"))
             if mode == "便携":
+                before = (target / "data/data.json").read_bytes()
+                verify_legacy_refusal(base, target, "legacy portable does not become installed")
+                assert (target / "data/data.json").read_bytes() == before and not (target / "installed.txt").exists()
                 with ZipFile(current) as package:
                     package.extractall(target)
                 assert not (target / "installed.txt").exists()
             else:
+                if previous == "1.3.0":
+                    # The former installer is not registered on the host. Test the same
+                    # validated registration choice with a temporary fixture path.
+                    with tempfile.TemporaryDirectory(prefix="registry-origin-", dir=base) as folder:
+                        sibling = Path(folder) / "registered old"
+                        shutil.copytree(target, sibling)
+                        args = [base / "test.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/TESTREGISTERED={sibling}"]
+                        subprocess.run(args, cwd=unknown, check=True, timeout=90)
+                        assert (sibling / "data/data.json").read_bytes() == (target / "data/data.json").read_bytes()
+                        assert not (base / "legacy-app").exists()
+                        assert (sibling / "installed.txt").read_text("ascii") == edition
+                        print("PASS validated legacy registry fallback", flush=True)
                 verify_restart(base, target, edition, True)
+                assert not (base / "legacy-app").exists()
                 verify_restart(base, target, edition, False)
                 assert (target / "installed.txt").read_text("ascii") == edition
             check_bundle(target, edition)
@@ -215,6 +251,10 @@ def verify(edition, previous):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("previous", help="本地旧版本号，如 1.4.0-beta6")
+    parser.add_argument("--edition", choices=("standard", "win7", "both"), default="both")
+    parser.add_argument("--old-portable", type=Path, help="用于测试的已发布旧便携包（单一系统版本）")
     args = parser.parse_args()
-    for name in ("standard", "win7"):
-        verify(name, args.previous)
+    if args.old_portable and args.edition == "both":
+        parser.error("--old-portable requires one --edition")
+    for name in (("standard", "win7") if args.edition == "both" else (args.edition,)):
+        verify(name, args.previous, args.old_portable)

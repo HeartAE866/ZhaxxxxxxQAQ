@@ -1,0 +1,45 @@
+{ Exact hashes of obsolete bundled DLLs from the official v1.3.0 standard portable archive.
+  Matches only the app-local runtime files, never system DLLs or arbitrary user files. }
+procedure RemoveV130Runtime(const Root: String);
+begin
+  RemoveKnownLegacyDll(Root, 'api-ms-win-core-console-l1-1-0.dll', '56a3c8ec50eedef1f5024696ef928cb2a0f5d8b40c8a122cba412944dae81c46');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-core-datetime-l1-1-0.dll', 'e91b155e01b98aa4466b94da39e04c379f2fd392c154e7b6d80c05e0476f0552');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-core-debug-l1-1-0.dll', '2117e4953f5ec36adff21a416db5ff5f9ff27ea5f70b71b2e7d87897979b34e1');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-core-errorhandling-l1-1-0.dll', 'ce83855b81333be8ca07a70700bff553dfb94869637dfe529bc8ef64094032be');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-core-fibers-l1-1-0.dll', '5fae6d3fa0df3ac9a0171654062b6518b56bc586ab03d8a05e9cd4a112628934');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-core-file-l1-1-0.dll', 'be54476a0d4394d8ca6a5943b6425569403a1a7e939cf9b4948319b450022b45');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-core-file-l1-2-0.dll', '87cd5dac0ad2c7f6d64a51c58bc6fb9f2b207fe4966dcf47dd83728b0e439a75');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-core-file-l2-1-0.dll', 'f957a4c261506484b53534a9be8931c02ec1a349b3f431a858f8215cecfec3f7');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-core-handle-l1-1-0.dll', '5ae3a6e15f6a47f78b59f8a24334ffc88e8de05664c4c04d6243921ecba16325');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-core-heap-l1-1-0.dll', '5f8dca9ec0204453ad8e31b8f36226fef8342c36d3a07b15bcece301bc7f24cd');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-core-interlocked-l1-1-0.dll', 'bdad0c627f722de797917a9ebbb02acc0669c44326f64ba5fc1f8d6c2d978128');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-core-libraryloader-l1-1-0.dll', 'b17a00e4640a1d5a91c1b1ddf0465ba04ffc2ac5404e37d02b56ba7d2fabbced');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-core-localization-l1-2-0.dll', '4b5c4d32550d6ec0715c6cf651e9c1bbccb01bffa72e082a0ae04251800d43a1');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-core-memory-l1-1-0.dll', '47817a21044295a18907f13cd9f2705f9a21579f80fa6d3f7bf22e00607189fe');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-core-namedpipe-l1-1-0.dll', '64896c2ca9b8da6c6c327602000f1f6d95e49e6f8df06929176a319cc2aa985e');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-core-processenvironment-l1-1-0.dll', '8df2ab621406d2905a330df3955db715965c2c097061345ad94dafab1b04ef00');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-core-processthreads-l1-1-0.dll', 'a0299f1564ea8aeeff67226b6d2f9b9802aab877c9b89c82d50377ca2a12dba9');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-core-processthreads-l1-1-1.dll', 'fe33f48a34243481782742168b24f344485527327534f7e05c60ba5420715387');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-core-profile-l1-1-0.dll', '2f506ccb47a0513d16b3dece9ed1a0459b796fdb96e40d8967dc84e7d4e36954');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-core-rtlsupport-l1-1-0.dll', '4335d1e4051cc16aee5745b1ae9027e1e710f41972faefc57c065f2166209853');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-core-string-l1-1-0.dll', '4c8b4993badf3d843f57638b5f82e98769d3c7e0bd524d999ec2c720013a2fdf');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-core-synch-l1-1-0.dll', 'a7e2c7177f10d6d35ed2cc79ce71eb979ba69a348f19237121ddac7d61103ebe');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-core-synch-l1-2-0.dll', '6ff6a5b89c6ccc33a8f99fef4abb83b760c3d6e5be20d4805d95720f67b86876');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-core-sysinfo-l1-1-0.dll', '881b7e57388edbf8a167bc7e7714286e9fed54b981479fa540c218aab049a81e');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-core-timezone-l1-1-0.dll', 'c886fd30abe580e0bdb29b9e3cb50872159d1c62bcf03355b28850176f1258aa');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-core-util-l1-1-0.dll', '26a32ca4e6a5f853a371f1fff7c4b7cd90288f4364921fbd4b11cbff697767a2');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-crt-conio-l1-1-0.dll', '988e14fa33743956ca182c1ef033c09427d60f2b0132803b8548e28ca0378b7c');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-crt-convert-l1-1-0.dll', 'fa445d728c70db47340907cf12dff8893fd249b738594a1825248211b8ec0dca');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-crt-environment-l1-1-0.dll', 'e2e562ec0ab4be342962e7e885cba380c3143bcbf83fcaff9269f26b2b448e24');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-crt-filesystem-l1-1-0.dll', 'f4a1f0ad4fde3752cf7dc6f3058e4c502546aad9029c8bd78ae1ee4cbe37922a');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-crt-heap-l1-1-0.dll', '998294783016c09345cb2dd0f18163fb9bf469edb4954b1408e99f673c60d9f7');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-crt-locale-l1-1-0.dll', '2376c1ef50f84a2b0e49e66c0e4c2b24e0c48a4d85450fc74ce77ff02f58fea5');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-crt-math-l1-1-0.dll', '9e1441afa2e6b3cb88c234fd43755fb2716d7266944239e93a8b3722f44ba792');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-crt-process-l1-1-0.dll', 'df4a913f1708ccc03b9f41f69cf563a9c57bebaba18262fbc377584a2c2bbb9c');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-crt-runtime-l1-1-0.dll', '3e95f9a63c2c742c43138b731966d4cfa6c922bdcff3e2958fe24e4bdf6e5461');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-crt-stdio-l1-1-0.dll', '21a5efa2bdf4a89e06b7dad84aa990412e054bac9befd198c05dd6add93b8430');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-crt-string-l1-1-0.dll', '05a910f254a8eae65c0f032ec7740afacb8439f87a64d53f9b8ebd66304b3b68');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-crt-time-l1-1-0.dll', '4a90e5b2f3fb45b6a92581a39d3b62948a588a360d449554d8cae1a40b009114');
+  RemoveKnownLegacyDll(Root, 'api-ms-win-crt-utility-l1-1-0.dll', '88ce66919d551efa7a0430f1188b558c41532c363258c1f07a05e2b67d603208');
+  RemoveKnownLegacyDll(Root, 'ucrtbase.dll', 'c04daeba7e7c4b711d33993ab4c51a2e087f98f4211aea0dcb3a216656ba0ab7');
+end;
